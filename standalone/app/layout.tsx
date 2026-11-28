@@ -8,9 +8,8 @@ export const metadata: Metadata = {
   alternates: { canonical: "/" },
   openGraph: { type: "website", url: "/", siteName: "Archindus", title: "Archindus | Architect Industries", description: "One conversational workspace, built around your objective." },
   twitter: { card: "summary", title: "Archindus | Architect Industries", description: "One conversational workspace, built around your objective." },
-  icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
 };
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const application = { "@context": "https://schema.org", "@type": "WebApplication", name: "Archindus", url: siteUrl.toString(), applicationCategory: "ProductivityApplication", operatingSystem: "Web", creator: { "@type": "Organization", name: "Architect Industries Inc.", url: "https://architectindustries.com" } };
-  return <html lang="en"><body>{children}<script type="application/ld+json">{JSON.stringify(application)}</script></body></html>;
+  return <html lang="en"><head><link rel="icon" type="image/svg+xml" href="/favicon.svg"/></head><body>{children}<script type="application/ld+json">{JSON.stringify(application)}</script></body></html>;
 }
