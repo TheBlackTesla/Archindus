@@ -36,12 +36,24 @@ test('atomic voice reservations bound concurrent requests and daily characters b
  const now=Date.parse('2026-11-06T12:00:00Z'),day='2026-11-06',month='2026-11';
  await db.prepare('INSERT INTO voice_usage(id,user_id,day,month,characters,created_at,active_until) VALUES (?,?,?,?,?,?,?)').bind('quota','hash',day,month,9900,now,0).run();
  const r=await app.handleVoice(request({text:'x'.repeat(101)}),{...deps(async()=>{calls++;return mp3()}),now:()=>now});assert.equal(r.status,429);assert.equal(calls,0);
- await db.prepare('DELETE FROM voice_usage').run();let release;const pending=new Promise(resolve=>release=resolve);
- const d={...deps(async()=>{calls++;await pending;return mp3()}),now:()=>now};
+ await db.prepare('DELETE FROM voice_usage').run();
+ let release, reserved;
+ const pending=new Promise(resolve=>{release=resolve});
+ const bothReserved=new Promise(resolve=>{reserved=resolve});
+ const d={...deps(async()=>{
+   calls++;
+   if(calls===2)reserved();
+   if(calls<=2)await pending;
+   return mp3();
+ }),now:()=>now};
  const first=app.handleVoice(request({text:'hello'},'one'),d),second=app.handleVoice(request({text:'hello'},'two'),d);
- // Async reservations settle before upstream transport yields this signal.
- await new Promise(resolve=>setImmediate(resolve));
- const third=await app.handleVoice(request({text:'hello'},'three'),d);assert.equal(third.status,429);release();assert.equal((await first).status,200);assert.equal((await second).status,200);assert.equal(calls,2);
+ try {
+   // Both live reservations must exist before sending the third request.
+   await bothReserved;
+   const third=await app.handleVoice(request({text:'hello'},'three'),d);
+   assert.equal(third.status,429);
+ } finally {release()}
+ assert.equal((await first).status,200);assert.equal((await second).status,200);assert.equal(calls,2);
 });
 class AudioDouble{pauseCount=0;onplaying;onended;onerror;async play(){this.onplaying?.()}pause(){this.pauseCount++}removeAttribute(){}load(){}}
 test('playback reuses the same clip without another charge and stop revokes object URLs',async()=>{
