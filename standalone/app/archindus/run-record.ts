@@ -6,7 +6,9 @@ export function chatModes(o:{deviceOnly:boolean;ready?:"webgpu"|"cpu";saved:("we
   // Availability is a display hint, not admission control. It may be stale
   // after an outage or temporary limit. The server authorizes every paid call.
   const modes: EngineMode[]=[];
-  if(o.ready)modes.push(o.ready);if(o.native)modes.push("native");
+  if(o.ready)modes.push(o.ready);
+  if(o.deviceOnly)modes.push(...o.saved);
+  if(o.native)modes.push("native");
   if(!o.deviceOnly){if(o.qwen)modes.push("qwen");modes.push("hosted");}
   return [...new Set([...modes,...o.saved])];
 }
@@ -15,6 +17,7 @@ export function runModelLabel(model?:string){
  if(!model)return "Model not reported";
  if(model in engineLabel)return "Model not reported · "+engineLabel[model as EngineMode];
  if(model==="Archindus"||model==="Archindus memory")return model+" · built-in reply (no LLM)";
+ if(/^Qwen3 4B · Browser GPU$/i.test(model))return "qwen3 4B - In Browser";
  if(model==="Built-in browser AI")return model+" · model identity not exposed by browser";
  return model;
 }

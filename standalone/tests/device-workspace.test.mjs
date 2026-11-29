@@ -79,3 +79,9 @@ test("SmolLM2 can be selected and rediscovered for automatic browser routing", a
  assert.equal(models[0].id,target.id);
  assert.equal(app.usableModels(models,undefined,false,false)[0].mode,"cpu");
 });
+
+test('device-only chat tries downloaded models before built-in browser AI',()=>{
+ assert.deepEqual(app.chatModes({deviceOnly:true,qwen:true,hosted:true,native:true,saved:['webgpu','cpu']}),['webgpu','cpu','native']);
+ assert.equal(app.runModelLabel('Qwen3 4B · Browser GPU'),'qwen3 4B - In Browser');
+ assert.match(app.runModelLabel('Built-in browser AI'),/identity not exposed/);
+});
