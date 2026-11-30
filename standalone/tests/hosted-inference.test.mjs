@@ -347,3 +347,15 @@ test('an explicit user retry rechecks a recovered hosted service without weakeni
  runtime.beginUserRequest();await assert.rejects(run(),/spending limit/);assert.equal(calls,2,'Server rejection is still respected');
  online=true;runtime.beginUserRequest();assert.equal((await run()).text,'Recovered answer.');assert.equal(calls,3);
 });
+
+test('provider fallback attempts reserve funds independently and share one client rate slot',async()=>{
+ const first=record();
+ for(const id of [first.id,...Array.from({length:5},()=>first.id+'/'+crypto.randomUUID())]){
+  assert.equal(await app.reserve(db,{...first,id}),true);
+  await app.settle(db,id,1);
+ }
+ assert.equal(await app.textRetrySeconds(db,first.client,first.now),0);
+ for(let i=0;i<5;i++){const id=crypto.randomUUID();assert.equal(await app.reserve(db,{...first,id}),true);await app.settle(db,id,1)}
+ assert.equal(await app.reserve(db,{...first,id:crypto.randomUUID()}),false);
+ assert.equal(await app.textRetrySeconds(db,first.client,first.now),60);
+});

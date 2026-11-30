@@ -1,3 +1,4 @@
+import {textRetrySeconds} from "./budget";
 import {currentOfficial} from './current-official';
 import {liveSearchWithFallback} from './live-search';
 import {currentPresidentQuestion,needsLiveSearch} from '../../app/archindus/freshness';
@@ -89,6 +90,8 @@ export async function handleHosted(request: Request, deps: HostedDependencies) {
       // reserve checks cooldown atomically; explain a rejection only on failure.
     const retryAfter = await providerCooldownSeconds(deps.db, now);
     if (retryAfter) return json({ error: "Hosted inference is temporarily unavailable. Trying local inference.", code: "hosted_cooldown" }, 503, retryAfter);
+      const seconds=image?0:await textRetrySeconds(deps.db,client,now);
+      if(seconds)return json({error:"Too many chat requests in one minute. Try again in "+seconds+" seconds.",code:"chat_rate_limit"},429,seconds);
       return json({ error: "Hosted capacity or spending limit reached.", code: "hosted_limit" },429);
     }
   } catch { return json({ error: "Hosted cost controls are unavailable. Trying local inference." }, 503); }

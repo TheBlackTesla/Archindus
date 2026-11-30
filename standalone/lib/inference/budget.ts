@@ -46,8 +46,8 @@ export async function reserve(db: UsageDb, input: { id: string; client: string; 
       AND NOT EXISTS (SELECT 1 FROM inference_usage WHERE charged > reserved)
       AND COALESCE((SELECT SUM(charged) FROM inference_usage WHERE day = ?), 0) + ? <= ?
       AND COALESCE((SELECT SUM(charged) FROM inference_usage WHERE month = ?), 0) + ? <= ?
-      AND (SELECT COUNT(*) FROM inference_usage WHERE day = ? AND client = ? AND kind = ?) < ?
-      AND (SELECT COUNT(*) FROM inference_usage WHERE day = ? AND client = ? AND kind = ? AND created_at > ?) < ?
+      AND (? OR (SELECT COUNT(*) FROM inference_usage WHERE day = ? AND client = ? AND kind = ? AND instr(id,'/')=0) < ?)
+      AND (? OR (SELECT COUNT(*) FROM inference_usage WHERE day = ? AND client = ? AND kind = ? AND instr(id,'/')=0 AND created_at > ?) < ?)
       AND (SELECT COUNT(*) FROM inference_usage WHERE created_at > ?) < 30
       AND (SELECT COUNT(*) FROM inference_usage WHERE active_until > ?) < 4
     ON CONFLICT(id) DO NOTHING RETURNING id`).bind(
@@ -55,9 +55,9 @@ export async function reserve(db: UsageDb, input: { id: string; client: string; 
     amount, limits.day, amount, limits.month,
     input.provider??"openai",now,
     day, amount, limits.day, month, amount, limits.month,
-    day, client, kind, kind === "video" ? 2 : kind === "image" ? 5 : 100,
+    Number(id.includes("/")), day, client, kind, kind === "video" ? 2 : kind === "image" ? 5 : 100,
     // Permit one four-image gallery batch; the five-per-day cap is unchanged.
-    day, client, kind, now - 60_000, kind === "video" ? 1 : kind === "image" ? 4 : 6,
+    Number(id.includes("/")), day, client, kind, now - 60_000, kind === "video" ? 1 : kind === "image" ? 4 : 6,
     now - 60_000, now,
   ).first<{ id: string }>();
   return Boolean(row);
@@ -79,4 +79,12 @@ export async function budgetAvailable(db: UsageDb, limits: Limits, now = Date.no
     FROM inference_usage WHERE month = ?`)
     .bind(date.slice(0, 10), provider, now, date.slice(0, 7)).first<{ daily: number; monthly: number; overruns: number; cooling: number }>();
   return Boolean(row && !row.overruns && !row.cooling && row.daily < limits.day && row.monthly < limits.month);
+}
+
+/** Get the retry window for distinct text requests after an atomic reservation is denied. */
+export async function textRetrySeconds(db:UsageDb,client:string,now:number){
+  const day=new Date(now).toISOString().slice(0,10);
+  const row=await db.prepare("SELECT created_at FROM inference_usage WHERE day=? AND client=? AND kind='text' AND instr(id,'/')=0 AND created_at>? ORDER BY created_at DESC LIMIT 1 OFFSET 5")
+    .bind(day,client,now-60000).first<{created_at:number}>();
+  return row ? Math.max(1, Math.ceil((row.created_at+60000-now)/1000)) : 0;
 }

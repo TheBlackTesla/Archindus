@@ -9,7 +9,7 @@ import {modelLabel} from './model-label';
 import type {TaskPlan} from '../../app/archindus/orchestration';
 import {parsePlan} from '../../app/archindus/orchestration';
 import {formatAnswer,validateAnswer} from '../../app/archindus/answer';
-import {clientKey,providerCooldownSeconds,reserve,settle,type Limits,type UsageDb} from './budget';
+import {clientKey,providerCooldownSeconds,textRetrySeconds,reserve,settle,type Limits,type UsageDb} from './budget';
 import {textCost,textUsageCost,type TextModel,type ModelPolicy} from './models';
 import {discoverLocalModels,rankCandidates,boundedProviderJson,type Provider,type RouteModel} from './providers';
 import {providerCompletion} from './provider-transport';
@@ -33,7 +33,7 @@ export async function routedCompletion(c:MultiContext){
  const attempts:RoutingAttempt[]=[];
  const receipt=()=>({policyVersion:ACTIVE_ROUTING_POLICY,shadowPolicyVersion:SHADOW_ROUTING_POLICY,attempts:attempts.map(a=>({...a}))});
  for(let i=0;i<available.length;i++){
-  c.request.signal.throwIfAborted();if(attempts.length>=6)break;const {provider,model}=available[i],id=attempts.length?crypto.randomUUID():c.id;
+  c.request.signal.throwIfAborted();if(attempts.length>=6)break;const {provider,model}=available[i],id=attempts.length?c.id+"/"+crypto.randomUUID():c.id;
   if(await modelCooldownSeconds(c.db,provider.id,model.id,c.now())||await providerCooldownSeconds(c.db,c.now(),provider.id)||model.input===0&&model.output===0&&await freeProviderCooldownSeconds(c.db,provider.id,c.now()))continue;
   const baseLimit=c.planning?240:model.reasoning==='high'?8000:['code','document'].includes(c.plan.task)?6000:1800;
   const limit=provider.id==='groq'?Math.min(baseLimit,model.reasoning==='high'?4096:['code','document'].includes(c.plan.task)?3072:1200):baseLimit;
@@ -62,6 +62,10 @@ export async function routedCompletion(c:MultiContext){
    return Response.json({text,model:name,receipt:receipt()},{headers:{'Cache-Control':'no-store'}});
   }catch{c.request.signal.throwIfAborted();last=provider.name+' could not complete the request.';await pauseModel(c.db,provider.id,model.id,c.now()).catch(()=>{})}
   finally{if(!streamOwns){attempt.elapsedMs=Math.max(0,c.now()-started);attempt.chargedMicrodollars=actual;if(attempt.outcome!=='refused')await recordModelOutcome(c.db,provider.id,model.id,c.plan.task,attempt.outcome==='complete',attempt.elapsedMs,actual,c.now()).catch(()=>{});}if(!streamOwns)await settle(c.db,id,actual).catch(()=>{})}
+ }
+ if(last.includes('spending limit')){
+  const seconds=await textRetrySeconds(c.db,client,c.now());
+  if(seconds)return Response.json({error:'Too many chat requests in one minute. Try again in '+seconds+' seconds.',code:'chat_rate_limit',receipt:receipt()},{status:429,headers:{'Retry-After':String(seconds),'Cache-Control':'no-store'}});
  }
  return Response.json({error:last,code:'provider_unavailable',receipt:receipt()},{status:last.includes('spending limit')?429:503,headers:{'Cache-Control':'no-store'}});
 }
