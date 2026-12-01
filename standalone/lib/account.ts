@@ -81,8 +81,9 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
    if(request.method==='GET'&&!id)return json({personalities:(await db.prepare(`SELECT ${personalityColumns} FROM account_personalities WHERE user_id=? ORDER BY created_at LIMIT 20`).bind(user.id).all()).results});
    if(request.method==='POST'&&!id){
     const p=personalitySchema.parse(await boundedAccountJson(request,18000)),newId=crypto.randomUUID(),createdAt=Date.now();
-    const row=await db.prepare(`INSERT INTO account_personalities(id,user_id,name,description,instructions,capability,model_policy,created_at,node_slot)
-     SELECT ?,?,?,?,?,?,?,?,slots.slot FROM (${Array.from({length:20},(_,i)=>`SELECT ${i} AS slot`).join(' UNION ALL ')}) slots
+    const row=await db.prepare(`WITH slots(slot) AS (VALUES ${Array.from({length:20},(_,i)=>`(${i})`).join(",")})
+     INSERT INTO account_personalities(id,user_id,name,description,instructions,capability,model_policy,created_at,node_slot)
+     SELECT ?,?,?,?,?,?,?,?,slots.slot FROM slots
      WHERE (? IS NULL OR slots.slot=?) AND NOT EXISTS(SELECT 1 FROM account_personalities WHERE user_id=? AND node_slot=slots.slot)
      AND (SELECT COUNT(*) FROM account_personalities WHERE user_id=?)<20 AND EXISTS(SELECT 1 FROM account_profiles WHERE user_id=? AND data_version=?) ORDER BY slots.slot LIMIT 1 RETURNING id,node_slot AS nodeSlot`).bind(newId,user.id,p.name,p.description,p.instructions,p.capability,p.modelPolicy,createdAt,p.nodeSlot??null,p.nodeSlot??null,user.id,user.id,user.id,profile.data_version).first<{id:string;nodeSlot:number}>();
     return row?json({personality:{id:newId,...p,nodeSlot:row.nodeSlot,createdAt}},201):json({error:'This personality node is occupied or all 20 nodes are full. Choose another empty node.'},409);
@@ -139,7 +140,14 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
    return new Response(JSON.stringify({routingFeedback:(await db.prepare('SELECT item,model,task,rating FROM account_routing_feedback WHERE user_id=?').bind(user.id).all()).results,projects:(await db.prepare('SELECT id,title,updated_at AS updatedAt FROM source_projects WHERE user_id=?').bind(user.id).all()).results.map(p=>({...p,downloadPath:'/api/account/projects/'+p.id})),product:'Archindus',exportedAt:new Date().toISOString(),user:{email:user.email},settings:settings(profile),memories:memories.results,personalities:(await db.prepare(`SELECT ${personalityColumns} FROM account_personalities WHERE user_id=?`).bind(user.id).all()).results,conversations:conversations.results.map(c=>({...c,messages:JSON.parse(c.messages)}))},null,2),{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="archindus-data.json"','Cache-Control':'no-store'}});
   }
   return json({error:'Not found.'},404);
- }catch(error){if(error instanceof AccountPayloadTooLarge)return json({error:path[0]==='projects'?'This project is too large to save. Use smaller documents or split it into projects.':'This conversation is too large to save (1.5 MB). Start a new chat; existing saved history is retained.'},413);return json({error:error instanceof z.ZodError?'Invalid account data.':'Account data could not be accessed. Please retry.'},error instanceof z.ZodError?400:503)}
+ }catch(error){
+  if(path[0]==='personalities'&&request.method==='POST'&&!(error instanceof z.ZodError)&&!(error instanceof AccountPayloadTooLarge)){
+   const detail=error instanceof Error?error.message:'';
+   const reason=/compound select|too many terms/i.test(detail)?'query_complexity':/constraint/i.test(detail)?'constraint':/no such/i.test(detail)?'schema':/busy|overload|timeout/i.test(detail)?'database_busy':'unexpected';
+   console.error('Agent creation database error', {reason});
+   return json({error:'Archindus could not save this agent. Please try again.'},503);
+  }
+  if(error instanceof AccountPayloadTooLarge)return json({error:path[0]==='projects'?'This project is too large to save. Use smaller documents or split it into projects.':'This conversation is too large to save (1.5 MB). Start a new chat; existing saved history is retained.'},413);return json({error:error instanceof z.ZodError?'Invalid account data.':'Account data could not be accessed. Please retry.'},error instanceof z.ZodError?400:503)}
 }
 
 export async function accountPersonalization(db:AccountDb|undefined,user:ReturnType<typeof accountIdentity>,temporary:boolean,personalityId?:string){
