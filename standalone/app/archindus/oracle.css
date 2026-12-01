@@ -267,3 +267,36 @@
 .oracle-app.brain-expanded{grid-template-rows:112px auto minmax(0,max-content) auto!important;}
 
 .oracle-workspace-link{color:#b9e6fb;border:1px solid #435360;border-radius:1rem;padding:.4rem .7rem;text-decoration:none;font:inherit;display:inline-flex;align-items:center}.oracle-workspace-link:focus-visible{outline:2px solid #83d6ff}
+
+.oracle-workspace-frame { display: grid; grid-template-columns: minmax(0,1fr); background: #000; color: #e7edf2; }
+.oracle-workspace-frame > .oracle-app { min-width: 0; }
+.oracle-conversations { display: none; background: #0d1217; border-right: 1px solid #27323a; color: #e7edf2; flex-direction: column; padding: 16px 12px; gap: 12px; }
+.oracle-conversations-heading { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.oracle-conversations-heading h2 { font-size: 16px; font-weight: 650; margin: 0 4px; }
+.oracle-conversations button { cursor: pointer; }
+.oracle-conversations button:disabled { opacity: .45; cursor: default; }
+.oracle-conversations :focus-visible, .oracle-history-toggle:focus-visible { outline: 2px solid #b6ddf5; outline-offset: 2px; }
+.oracle-new-chat { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid #394a56; border-radius: 8px; background: #15202a; text-align: left; font-size: 14px; }
+.oracle-conversation-scroll { overflow: auto; scrollbar-width: thin; }
+.oracle-conversations .account-thread-list, .oracle-conversations .oracle-history-list { padding: 0; }
+.oracle-conversations .account-thread-list button { padding: 10px 8px; font-size: 14px; }
+.oracle-conversations button[aria-current=true] { background: #24323e; border-radius: 6px; }
+.oracle-conversations h3, .oracle-conversations-empty { margin: 12px 6px; font-size: 13px; color: #aabac6; }
+.oracle-conversations .oracle-history-list { gap: 3px; }
+.oracle-conversations .oracle-history-list > button { display: block; padding: 6px 8px; border: 0; width: 100%; }
+.oracle-conversations .oracle-history-list strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.oracle-history-backdrop { display: none; }
+@media (min-width: 961px) {
+  .oracle-workspace-frame:not([data-history=closed]) { grid-template-columns: clamp(220px, 20vw, 272px) minmax(0,1fr); }
+  .oracle-workspace-frame:not([data-history=closed]) .oracle-conversations { display: flex; position: sticky; top: 0; align-self: start; height: 100dvh; }
+  .oracle-workspace-frame:not([data-history=closed]) .oracle-header { padding-inline: 20px; }
+}
+@media (max-width: 960px) {
+  .oracle-workspace-frame[data-history=open] .oracle-conversations { display: flex; position: fixed; inset: 0 auto 0 0; width: min(310px,85vw); z-index: 46; }
+  .oracle-workspace-frame[data-history=open] .oracle-history-backdrop { display: block; position: fixed; inset: 0; background: #0009; z-index: 45; }
+  .oracle-header { position: relative; }
+  .oracle-history-toggle { position: absolute; inset: 12px auto auto 10px; }
+}
+@media (min-width: 641px) and (max-width: 960px) {
+  .oracle-history-toggle { position: static; flex-shrink: 0; }
+}

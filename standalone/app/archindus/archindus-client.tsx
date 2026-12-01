@@ -104,7 +104,16 @@ export default function ArchindusClient() {
   const restored=useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState<boolean | undefined>(undefined);
+  const [compactHistory, setCompactHistory] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 960px)");
+    const update = () => setCompactHistory(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const responseRef = useRef<HTMLDivElement>(null);
@@ -227,7 +236,7 @@ export default function ArchindusClient() {
     const list=await accountRequest('/conversations');setThreads(list.conversations);setStorageError('');
   }
   const openThread=async(id:string)=>{
-    try{await saveThread(latestMessages.current);const data=await accountRequest('/conversations/'+id);stop();threadId.current=id;latestMessages.current=data.messages;setMessages(data.messages);const choice=restorePersonalitySelection(data.messages,account?.personalities??[]);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId);if(choice.missing)setFileError('This conversation’s personality was removed. Automatic routing is active.');setActiveMessageId(null);setFiles([]);filesById.current.clear();setTemporary(false);setHistoryOpen(false);setGalleryOpen(false);}
+    try{await saveThread(latestMessages.current);const data=await accountRequest('/conversations/'+id);stop();threadId.current=id;latestMessages.current=data.messages;setMessages(data.messages);const choice=restorePersonalitySelection(data.messages,account?.personalities??[]);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId);if(choice.missing)setFileError('This conversation’s personality was removed. Automatic routing is active.');setActiveMessageId(null);setFiles([]);filesById.current.clear();setTemporary(false);closeMobileHistory();setGalleryOpen(false);}
     catch(e){setStorageError(e instanceof Error?e.message:'Conversation unavailable.')}
   };
 
@@ -472,8 +481,63 @@ export default function ArchindusClient() {
     requestAnimationFrame(() => document.getElementById('archindus-neural-brain')?.scrollIntoView({ block: 'start' }));
   };
 
-  return <main className={`oracle-app ${brainExpanded?"brain-expanded":""} ${activeMessage || galleryOpen ? "oracle-has-response" : "oracle-empty"}`} data-state={oracleState}>
+  const closeMobileHistory = () => {
+    if (compactHistory) {
+      setHistoryOpen(false);
+      requestAnimationFrame(() => document.getElementById("oracle-history-toggle")?.focus());
+    }
+  };
+  const sidebarState = historyOpen === undefined ? "auto" : historyOpen ? "open" : "closed";
+  return <div className="oracle-workspace-frame" data-history={sidebarState} onKeyDown={event => {
+    if (event.key === "Escape" && historyOpen) {
+      setHistoryOpen(false);
+      requestAnimationFrame(() => document.getElementById("oracle-history-toggle")?.focus());
+    }
+  }}>
+    <aside id="oracle-conversations" className="oracle-conversations" aria-label="Conversations">
+      <div className="oracle-conversations-heading">
+        <h2>Conversations</h2>
+        <button type="button" className="oracle-icon" id="oracle-history-close" aria-label="Hide conversations" onClick={() => {
+          setHistoryOpen(false);
+          requestAnimationFrame(() => document.getElementById("oracle-history-toggle")?.focus());
+        }}><X size={18} /></button>
+      </div>
+      <button type="button" className="oracle-new-chat" disabled={!hydrated || isGenerating || uploading} onClick={() => {
+        clear();
+        closeMobileHistory();
+      }}><Plus size={17} /> New conversation</button>
+      <nav className="oracle-conversation-scroll" aria-label="Saved and current conversations">
+        {account?.authenticated && account.settings.historyEnabled && !deviceOnly && threads.length > 0 &&
+          <div className="account-thread-list">{threads.map(thread => <div key={thread.id}>
+            <button type="button" disabled={isGenerating || uploading} title={thread.title}
+              aria-current={thread.id === threadId.current && !temporary ? "true" : undefined}
+              onClick={() => void openThread(thread.id)}>{thread.title}</button>
+            <button type="button" aria-label={'Delete conversation: '+thread.title} disabled={isGenerating || uploading} onClick={() => {
+              void accountRequest('/conversations/'+thread.id,'DELETE',{}).then(async()=>{
+                if(thread.id===threadId.current){skipPersistence.current=true;resetConversation()}
+                const list=await accountRequest('/conversations');setThreads(list.conversations);
+              }).catch(()=>setStorageError('Could not delete this conversation.'));
+            }}>×</button>
+          </div>)}</div>}
+        {answers.length > 0 ? <>
+          <h3>Current conversation</h3>
+          <div className="oracle-history-list">{answers.map(answer =>
+            <button type="button" key={answer.id} className={activeMessage?.id === answer.id ? "active" : ""}
+              aria-current={activeMessage?.id === answer.id ? "true" : undefined} onClick={() => {
+                voice.stop(); setActiveMessageId(answer.id); setGalleryOpen(false); closeMobileHistory();
+              }}><strong>{answer.sourceText ?? "Earlier response"}</strong></button>)}</div>
+        </> : (!account?.authenticated || !threads.length || deviceOnly || !account.settings.historyEnabled) &&
+          <p className="oracle-conversations-empty">{temporary ? "Temporary chats aren’t saved." :
+            account?.authenticated && !account.settings.historyEnabled ? "Chat history is off in Settings." :
+            "Your conversations will appear here."}</p>}
+      </nav>
+    </aside>
+    <button className="oracle-history-backdrop" type="button" aria-label="Close conversations" tabIndex={-1} onClick={closeMobileHistory} />
+    <main inert={compactHistory && historyOpen === true} className={`oracle-app ${brainExpanded?"brain-expanded":""} ${activeMessage || galleryOpen ? "oracle-has-response" : "oracle-empty"}`} data-state={oracleState}>
     <header className="oracle-header">
+      <button id="oracle-history-toggle" type="button" className="oracle-icon oracle-history-toggle" aria-label="Conversation history" title="Conversation history"
+        aria-controls="oracle-conversations" aria-expanded={historyOpen ?? !compactHistory}
+        onClick={() => { const open = !(historyOpen ?? !compactHistory); setHistoryOpen(open); if(open && compactHistory) requestAnimationFrame(() => document.getElementById("oracle-history-close")?.focus()); }}><History size={18} /></button>
       <Link href="https://architectindustries.com" className="oracle-brand" aria-label="Archindus — return to Architect Industries"><span className="oracle-brand-mark" aria-hidden="true">⌁</span>ARCHINDUS</Link>
       <nav className="oracle-toolbar" aria-label="Workspace controls">
         <AccountButton account={account} onClick={()=>setSettingsOpen(true)}/>
@@ -481,13 +545,6 @@ export default function ArchindusClient() {
         <span className="oracle-header-label">Inference workspace</span>
         {allMedia.length > 0 ? <button type="button" className="oracle-text-button" onClick={() => setGalleryOpen(!galleryOpen)} aria-pressed={galleryOpen}>Creations <span>{allMedia.length}</span></button> : null}
         <button type="button" className="oracle-icon" aria-label="New conversation" title="New conversation" disabled={isGenerating || uploading || !answers.length} onClick={clear}><Plus size={19} /></button>
-        <Sheet open={historyOpen} onOpenChange={setHistoryOpen}><SheetTrigger asChild><button type="button" className="oracle-icon" aria-label="Conversation history" title="Conversation history" disabled={!hydrated}><History size={18} /></button></SheetTrigger>
-          <SheetContent className="oracle-sheet"><SheetHeader><SheetTitle>Conversations</SheetTitle><SheetDescription>{account?.authenticated?'Your saved Archindus conversations.':'Saved on this device. Sign in to sync across devices.'}</SheetDescription></SheetHeader>
-            {account?.authenticated?<div className="account-thread-list">{threads.map(thread=><div key={thread.id}><button type="button" disabled={isGenerating} onClick={()=>void openThread(thread.id)}>{thread.title}</button><button type="button" aria-label={'Delete conversation: '+thread.title} disabled={isGenerating} onClick={()=>{void accountRequest('/conversations/'+thread.id,'DELETE',{}).then(async()=>{if(thread.id===threadId.current){skipPersistence.current=true;resetConversation()}const list=await accountRequest('/conversations');setThreads(list.conversations)}).catch(()=>setStorageError('Could not delete this conversation.'))}}>×</button></div>)}</div>:null}
-            <div className="oracle-history-list">{answers.length ? answers.map((answer, index) => <button type="button" key={answer.id} className={activeMessage?.id === answer.id ? "active" : ""} onClick={() => { voice.stop(); setActiveMessageId(answer.id); setGalleryOpen(false); setHistoryOpen(false); }}><span>{String(index + 1).padStart(2, "0")} / {answer.model ?? "Archindus"}</span><strong>{answer.sourceText ?? "Earlier response"}</strong><small>{answer.status === "generating" ? "In progress" : answer.content.slice(0, 110)}</small></button>) : <p>Your conversation will appear here.</p>}</div>
-            {answers.length ? <button type="button" className="oracle-secondary-button" disabled={isGenerating || uploading} onClick={clear}>Start a new conversation</button> : null}
-          </SheetContent>
-        </Sheet>
         <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}><SheetTrigger asChild><button type="button" className="oracle-icon" aria-label="Settings" title="Settings" disabled={!hydrated}><Settings2 size={18} /></button></SheetTrigger>
           <SheetContent className="oracle-sheet oracle-settings-sheet"><SheetHeader><SheetTitle>Settings</SheetTitle><SheetDescription>Your Archindus account, personalization, and data.</SheetDescription></SheetHeader>
             <a className="oracle-workspace-link" href="/workspace">Document workspace</a>
@@ -568,5 +625,5 @@ export default function ArchindusClient() {
       </form>
       <div className="oracle-composer-meta"><button type="button" onClick={() => setSettingsOpen(true)} id="oracle-processing-note">{temporary?'Temporary · no history or memory':deviceOnly ? "On device only" : "Automatic"}<span className="oracle-meta-separator">·</span>{mayFetchImage && deviceOnly ? "Image download enabled" : "Archindus"}{selectedPersonalityId?" / "+(account?.personalities?.find(p=>p.id===selectedPersonalityId)?.name??"Unavailable personality"):selectedAgentId!=="architect"?" / "+selectedAgent.name:""}</button><span className="oracle-key-hint">Enter to send</span></div>
     </div>
-  </main>;
+  </main></div>;
 }

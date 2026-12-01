@@ -1,6 +1,6 @@
 {
-  "site_version": 58,
-  "site_source_commit": "9d9615807d4af57b6ba73c8cccb682c49e871d2a",
-  "standalone_tree": "cacece978a1a9a59733a7b84c9bdfd5fad5515dc",
+  "site_version": 59,
+  "site_source_commit": "667c19e1e1ebaa1ac206cbfafaed55277683dac4",
+  "standalone_tree": "e01affcef1d7230044a2b87ab8227266da219756",
   "production_url": "https://archindus.stevenscadet.chatgpt.site/"
 }
