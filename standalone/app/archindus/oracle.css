@@ -38,7 +38,7 @@
 .account-thread-list button { background:transparent; color:#c5d2dd; border:0; padding:13px 6px; }
 .account-thread-list button:first-child { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 @media(max-width:850px){.oracle-header-label { display:none; }.oracle-account-button { max-width:125px; }}
-@media(max-width:600px){.oracle-header { padding:0 16px !important; gap:6px; }.oracle-brand { font-size:10px !important; letter-spacing:.12em !important; gap:5px !important; }.oracle-brand-mark { font-size:24px !important; }.oracle-toolbar { gap:0 !important; }.oracle-toolbar>.oracle-text-button { font-size:10px; padding:8px 5px; }.oracle-account-button { border:0; padding:9px; }.oracle-account-button span { display:none; }.oracle-toolbar .oracle-icon { width:31px;height:34px; }.oracle-sheet.oracle-settings-sheet { height:90dvh; }.account-settings-layout { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr); }.account-settings-nav { display:flex; overflow-x:auto; padding:8px; border-right:0; border-bottom:1px solid #29313a; }.account-settings-nav button { width:auto; white-space:nowrap; margin:0 3px 0 0; }.account-settings-content { padding:20px 18px 30px; }.account-action-row { gap:14px; }.oracle-sheet.oracle-settings-sheet [data-slot="sheet-header"] { padding:20px; }}
+@media(max-width:600px){.oracle-header { padding:12px 16px !important; gap:6px; }.oracle-brand { font-size:10px !important; letter-spacing:.12em !important; gap:5px !important; }.oracle-brand-mark { font-size:24px !important; }.oracle-toolbar { gap:0 !important; }.oracle-toolbar>.oracle-text-button { font-size:10px; padding:8px 5px; }.oracle-account-button { border:0; padding:9px; }.oracle-account-button span { display:none; }.oracle-toolbar .oracle-icon { width:31px;height:34px; }.oracle-sheet.oracle-settings-sheet { height:90dvh; }.account-settings-layout { grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr); }.account-settings-nav { display:flex; overflow-x:auto; padding:8px; border-right:0; border-bottom:1px solid #29313a; }.account-settings-nav button { width:auto; white-space:nowrap; margin:0 3px 0 0; }.account-settings-content { padding:20px 18px 30px; }.account-action-row { gap:14px; }.oracle-sheet.oracle-settings-sheet [data-slot="sheet-header"] { padding:20px; }}
 .oracle-app {
   --oracle-muted: #979da7;
   --oracle-line: #22262c;
@@ -47,7 +47,7 @@
   min-height: max(660px, 100svh);
   min-height: max(660px, 100dvh);
   display: grid;
-  grid-template-rows: 88px minmax(200px, 1fr) minmax(0, max-content) auto;
+  grid-template-rows: auto minmax(200px, 1fr) minmax(0, max-content) auto;
   row-gap: 16px;
   overflow-x: clip;
   background: #000;
@@ -187,7 +187,7 @@
 .oracle-app .file-help { color: #aabac6; font-size: 13px; line-height: 1.6; }
 @keyframes oracle-reveal { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes oracle-pulse { 50% { opacity: .3; } }
-.oracle-empty { grid-template-rows: 88px minmax(260px, 1fr) auto; }
+.oracle-empty { grid-template-rows: auto minmax(260px, 1fr) auto; }
 .oracle-empty .oracle-bottom { grid-row: 3; }
 .oracle-stage { grid-row: 2; min-height: 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
 .oracle-neural { position: relative; flex: 1; min-height: 0; width: min(800px, 96%); pointer-events: none; }
@@ -196,8 +196,8 @@
 .oracle-streaming + .oracle-working { padding: 0; font-size: 13px; }
 .oracle-prompt-echo { margin-bottom: 14px; }
 @media (max-width: 640px) {
-  .oracle-app { min-height: max(600px, 100dvh); grid-template-rows: 70px minmax(180px, 1fr) minmax(0, max-content) auto; row-gap: 12px; }
-  .oracle-empty { min-height: max(440px, 100dvh); grid-template-rows: 70px minmax(240px, 1fr) auto; }
+  .oracle-app { min-height: max(600px, 100dvh); grid-template-rows: auto minmax(180px, 1fr) minmax(0, max-content) auto; row-gap: 12px; }
+  .oracle-empty { min-height: max(440px, 100dvh); grid-template-rows: auto minmax(240px, 1fr) auto; }
   .oracle-header { padding: 0 18px; }
   .oracle-brand { font-size: 12px; gap: 8px; letter-spacing: .18em; }
   .oracle-brand-mark { font-size: 28px; }
@@ -221,8 +221,8 @@
   .oracle-media-stage > img, .oracle-media-stage > video { aspect-ratio: 1; max-height: 360px; }
 }
 @media (max-height: 500px) and (min-width: 641px) {
-  .oracle-app { min-height: 640px; grid-template-rows: 64px minmax(180px, 1fr) minmax(0, max-content) auto; }
-  .oracle-empty { min-height: 430px; grid-template-rows: 64px minmax(230px, 1fr) auto; }
+  .oracle-app { min-height: 640px; grid-template-rows: auto minmax(180px, 1fr) minmax(0, max-content) auto; }
+  .oracle-empty { min-height: 430px; grid-template-rows: auto minmax(230px, 1fr) auto; }
 }
 @media (prefers-reduced-motion: reduce) { .oracle-app *, .oracle-app *::before, .oracle-app *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
@@ -238,7 +238,7 @@
 .oracle-examples button { display:inline-flex;align-items:center;gap:8px;padding:8px 12px;background:#0b1011;border:1px solid #263234;color:#b7c7c9;border-radius:8px;font-size:14px; }
 .oracle-examples button svg {color:#8db3b3;}
 .oracle-examples button:hover {background:#101a1b;border-color:#668481;color:white;}
-.oracle-has-response {height:max(640px,100dvh);grid-template-rows:70px minmax(90px,.48fr) minmax(240px,1.52fr) auto;}
+.oracle-has-response {height:max(640px,100dvh);grid-template-rows:auto minmax(90px,.48fr) minmax(240px,1.52fr) auto;}
 .oracle-has-response .oracle-result {max-height:none;padding-bottom:14px;}
 .oracle-answer {animation-duration:.18s;}
 .oracle-receipt {margin:18px 0 2px;color:#b6c7c6;overflow-wrap:anywhere;}
@@ -255,16 +255,32 @@
 .oracle-cache-card strong {font-size:14px;font-weight:550;}
 .oracle-cache-card small {margin-top:4px;color:#b1c9c4;font:12px/1.5 ui-monospace,monospace;}
 .oracle-cache-card button {border:1px solid #577871;border-radius:6px;padding:8px;font-size:13px;color:#daf0e9;background:#182a25;}
-@media(max-width:640px){.oracle-header-label{display:none}.oracle-examples{gap:5px;margin:8px 0 12px}.oracle-examples button{font-size:13px;gap:5px;padding:8px}.oracle-has-response{min-height:530px;height:max(530px,100dvh);grid-template-rows:58px minmax(70px,.28fr) minmax(170px,1.72fr) auto}}
+@media(max-width:640px){.oracle-header-label{display:none}.oracle-examples{gap:5px;margin:8px 0 12px}.oracle-examples button{font-size:13px;gap:5px;padding:8px}.oracle-has-response{min-height:530px;height:max(530px,100dvh);grid-template-rows:auto minmax(70px,.28fr) minmax(170px,1.72fr) auto}}
 
 /* Keep the brand centered without colliding with account controls. */
-.oracle-header{flex-wrap:wrap;justify-content:center;padding-top:12px;padding-bottom:12px;}
-.oracle-header .oracle-brand{flex-basis:100%;justify-content:center;}
-.oracle-header .oracle-toolbar{margin-inline:auto;justify-content:center;}
-.oracle-app{grid-template-rows:112px minmax(200px,1fr) minmax(0,max-content) auto;}
-.oracle-app.oracle-empty{grid-template-rows:112px minmax(240px,1fr) auto;}
-.oracle-app.oracle-has-response{grid-template-rows:112px minmax(90px,.48fr) minmax(240px,1.52fr) auto;}
-.oracle-app.brain-expanded{grid-template-rows:112px auto minmax(0,max-content) auto!important;}
+.oracle-header {
+  display: grid;
+  grid-template-columns: 40px minmax(0,1fr) 40px;
+  grid-template-rows: auto auto;
+  gap: 8px;
+  padding-block: 12px;
+  align-self: start;
+  border-bottom: 1px solid var(--oracle-line);
+}
+.oracle-header .oracle-brand { grid-area: 1 / 2; justify-content: center; min-width: 0; }
+.oracle-header .oracle-toolbar {
+  grid-area: 2 / 1 / 3 / -1;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.oracle-header .oracle-history-toggle { grid-area: 1 / 1; position: static; }
+.oracle-stage { isolation: isolate; }
+
+.oracle-app{grid-template-rows:auto minmax(200px,1fr) minmax(0,max-content) auto;}
+.oracle-app.oracle-empty{grid-template-rows:auto minmax(240px,1fr) auto;}
+.oracle-app.oracle-has-response{grid-template-rows:auto minmax(90px,.48fr) minmax(240px,1.52fr) auto;}
+.oracle-app.brain-expanded{grid-template-rows:auto auto minmax(0,max-content) auto!important;}
 
 .oracle-workspace-link{color:#b9e6fb;border:1px solid #435360;border-radius:1rem;padding:.4rem .7rem;text-decoration:none;font:inherit;display:inline-flex;align-items:center}.oracle-workspace-link:focus-visible{outline:2px solid #83d6ff}
 
@@ -295,8 +311,4 @@
   .oracle-workspace-frame[data-history=open] .oracle-conversations { display: flex; position: fixed; inset: 0 auto 0 0; width: min(310px,85vw); z-index: 46; }
   .oracle-workspace-frame[data-history=open] .oracle-history-backdrop { display: block; position: fixed; inset: 0; background: #0009; z-index: 45; }
   .oracle-header { position: relative; }
-  .oracle-history-toggle { position: absolute; inset: 12px auto auto 10px; }
-}
-@media (min-width: 641px) and (max-width: 960px) {
-  .oracle-history-toggle { position: static; flex-shrink: 0; }
 }

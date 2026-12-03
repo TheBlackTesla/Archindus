@@ -76,6 +76,33 @@ try {
     await page.getByText(expect).first().waitFor();
   }
   console.log('Passed real file chooser, partial batch, two-page on-device OCR, edits, citation, retraction, missing page and conflict checks.');
+  // A wrapping sign-in toolbar must never extend into the neural visualization.
+  for (const width of [320, 390, 768, 1024, 1366]) {
+    await page.setViewportSize({width, height: 900});
+    await page.goto(origin+'/');
+    await page.locator('#archindus-prompt:not([disabled])').waitFor();
+    const assertSeparation = async () => {
+      const layout = await page.evaluate(() => {
+        const header = document.querySelector('.oracle-header').getBoundingClientRect();
+        const toolbar = document.querySelector('.oracle-toolbar').getBoundingClientRect();
+        const stage = document.querySelector('.oracle-stage').getBoundingClientRect();
+        const controls = [...document.querySelectorAll('.oracle-toolbar > *')]
+          .filter(element => element.getClientRects().length)
+          .map(element => element.getBoundingClientRect().bottom);
+        return {headerBottom:header.bottom, toolbarBottom:toolbar.bottom,
+          stageTop:stage.top, controlsBottom:Math.max(...controls)};
+      });
+      assert.ok(layout.stageTop >= layout.headerBottom + 8, JSON.stringify({width,...layout}));
+      assert.ok(layout.toolbarBottom <= layout.headerBottom, JSON.stringify({width,...layout}));
+      assert.ok(layout.controlsBottom <= layout.headerBottom, JSON.stringify({width,...layout}));
+    };
+    await assertSeparation();
+    await page.getByRole('button',{name:'Expand Archindus brain'}).click();
+    await page.locator('.oracle-app.brain-expanded').waitFor();
+    await assertSeparation();
+  }
+  console.log('Passed neural system and sign-in header separation at five viewport widths, collapsed and expanded.');
+
 } finally {
   await browser.close();
 }
