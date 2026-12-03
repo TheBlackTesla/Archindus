@@ -103,6 +103,43 @@ try {
   }
   console.log('Passed neural system and sign-in header separation at five viewport widths, collapsed and expanded.');
 
+  // Exercise both navigation paths with a synthetic account and two turns.
+  const parent=crypto.randomUUID(),rows=new Map();
+  const messages=[
+    {id:'u1',role:'user',content:'First question',status:'complete'},
+    {id:'a1',role:'assistant',sourceText:'First question',content:'The battery lasts six hours.',status:'complete'},
+    {id:'u2',role:'user',content:'Second question',status:'complete'},
+    {id:'a2',role:'assistant',sourceText:'Second question',content:'Later answer',status:'complete'}];
+  rows.set(parent,{id:parent,title:'Design',messages});
+  await page.route('**/api/account**',async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    let body;
+    if(path==='/api/account')body={authenticated:true,user:{id:'test',email:'sample@example.test',version:'test'},settings:{historyEnabled:true,memoryEnabled:false,instructions:'',modelPolicy:'auto'},personalities:[],memories:[]};
+    else if(path==='/api/account/conversations')body={conversations:[...rows.values()].map(({id,title})=>({id,title}))};
+    else if(path==='/api/account/conversation-search')body={results:[]};
+    else if(path.startsWith('/api/account/conversations/')){
+      const id=path.split('/').at(-1);
+      if(req.method()==='PUT'){const {messages}=req.postDataJSON();rows.set(id,{id,title:id===parent?'Design':'Satoshi branch',messages})}
+      body=rows.get(id);
+    }else return route.continue();
+    return route.fulfill({json:body});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(origin);
+  await page.getByText('Later answer',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Conversation history',exact:true}).click();
+  await page.getByLabel('Search conversations',{exact:true}).fill('battery');
+  await page.getByRole('button',{name:/Current conversation.*battery/}).click();
+  await page.getByLabel('Branch with another agent').selectOption('satoshi');
+  await page.getByRole('button',{name:/Open parent conversation/}).waitFor();
+  const branch=[...rows.values()].find(row=>row.id!==parent);
+  assert.equal(branch.messages.at(-1).id,'a1');assert.equal(branch.messages[0].branch.agentId,'satoshi');
+  assert.equal(rows.get(parent).messages.length,4);
+  await page.getByRole('button',{name:/Open parent conversation/}).click();
+  await page.getByRole('button',{name:'Next response'}).click();
+  await page.getByText('Later answer',{exact:true}).waitFor();
+  console.log('Passed mobile search, agent branch creation and navigation back to the original exchange.');
+
 } finally {
   await browser.close();
 }

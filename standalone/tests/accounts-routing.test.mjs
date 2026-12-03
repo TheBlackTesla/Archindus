@@ -164,3 +164,24 @@ test('500-message conversations survive reload and export; oversize saves preser
  assert.equal((await call('long-history','/conversations/'+id,'PUT',{messages:oversized})).status,413);
  assert.deepEqual((await (await call('long-history','/conversations/'+id)).json()).messages,messages);
 });
+
+test('history search finds literal text in the owner’s saved messages and branch metadata round trips',async()=>{
+ const owner='branch-owner',other='branch-other';
+ await call(owner);await call(other);
+ const parent=crypto.randomUUID(),branch=crypto.randomUUID();
+ const messages=[{id:'u1',role:'user',content:'Sphere project',status:'complete'},
+  {id:'a1',role:'assistant',content:'The battery reached 87%.',status:'complete',model:'local-test'},
+  {id:'u2',role:'user',content:'Later turn',status:'complete'}];
+ assert.equal((await call(owner,'/conversations/'+parent,'PUT',{messages})).status,200);
+ const search=async(user,query)=>(await (await call(user,'/conversation-search','POST',{query})).json()).results;
+ assert.deepEqual((await search(owner,'87%')).map(r=>r.messageId),['a1']);
+ assert.deepEqual(await search(other,'battery'),[]);
+ const prefix=messages.slice(0,2);
+ prefix[0]={...prefix[0],branch:{parentId:parent,messageId:'a1',agentId:'satoshi',name:'Satoshi'}};
+ assert.equal((await call(owner,'/conversations/'+branch,'PUT',{messages:prefix})).status,200);
+ const fork=await (await call(owner,'/conversations/'+branch)).json();
+ assert.match(fork.title,/Satoshi/);assert.deepEqual(fork.messages,prefix);
+ assert.deepEqual((await (await call(owner,'/conversations/'+parent)).json()).messages,messages);
+ await call(owner,'/conversations/'+parent,'DELETE',{});
+ assert.deepEqual(await search(owner,'Later turn'),[]);
+});

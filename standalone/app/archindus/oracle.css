@@ -312,3 +312,6 @@
   .oracle-workspace-frame[data-history=open] .oracle-history-backdrop { display: block; position: fixed; inset: 0; background: #0009; z-index: 45; }
   .oracle-header { position: relative; }
 }
+.oracle-chat-search,.oracle-answer-actions select,.oracle-parent { color: #e7edf2; background: #15202a; border: 1px solid #394a56; border-radius: 8px; padding: 7px 9px; max-width: 100%; }
+.oracle-chat-search { width: 100%; }
+.oracle-conversations .oracle-history-list span { display: block; white-space: normal; overflow-wrap: anywhere; color: #b8c8d4; font-size: 13px; }

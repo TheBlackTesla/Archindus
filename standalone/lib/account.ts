@@ -30,7 +30,8 @@ const uuid=z.string().uuid();
 const personalitySchema=z.object({nodeSlot:z.number().int().min(0).max(19).nullable().optional(),name:z.string().trim().min(1).max(60),description:z.string().trim().min(1).max(180),instructions:z.string().trim().min(1).max(2400),capability:z.enum(PERSONALITY_CAPABILITIES),modelPolicy:z.enum(['inherit','economy','quality'])}).strict();
 const personalityColumns='id,node_slot AS nodeSlot,name,description,instructions,capability,model_policy AS modelPolicy,created_at AS createdAt';
 const receiptSchema=z.object({policyVersion:z.string().max(60).optional(),shadowPolicyVersion:z.string().max(60).optional(),attempts:z.array(z.object({model:z.string().max(250),outcome:z.enum(['complete','invalid_output','unavailable','rate_limit','authentication','credits','model_unavailable','invalid_request','service_unavailable','blocked','refused']),elapsedMs:z.number().nonnegative().max(3600000),reservedMicrodollars:z.number().int().nonnegative(),chargedMicrodollars:z.number().int().nonnegative().optional()})).max(6)});
-const messageSchema=z.object({completedAt:z.number().int().nonnegative().max(8640000000000000).optional(),searchSuggestions:z.string().max(40000).optional(),receipt:receiptSchema.optional(),routeReason:z.string().max(1000).optional(),id:z.string().max(80),role:z.enum(['user','assistant']),content:z.string().max(16000),status:z.enum(['complete','stopped','error']),sourceText:z.string().max(16000).optional(),agentId:z.string().max(30).optional(),selectedAgentId:z.string().max(30).optional(),personalityId:uuid.optional(),personalityName:z.string().max(60).optional(),model:z.string().max(400).optional(),task:z.string().max(30).optional(),objective:z.string().max(16000).optional()});
+const branchSchema=z.object({parentId:uuid,messageId:z.string().max(80),agentId:z.enum(PERSONALITY_CAPABILITIES),personalityId:uuid.optional(),name:z.string().max(60)});
+const messageSchema=z.object({branch:branchSchema.optional(),completedAt:z.number().int().nonnegative().max(8640000000000000).optional(),searchSuggestions:z.string().max(40000).optional(),receipt:receiptSchema.optional(),routeReason:z.string().max(1000).optional(),id:z.string().max(80),role:z.enum(['user','assistant']),content:z.string().max(16000),status:z.enum(['complete','stopped','error']),sourceText:z.string().max(16000).optional(),agentId:z.string().max(30).optional(),selectedAgentId:z.string().max(30).optional(),personalityId:uuid.optional(),personalityName:z.string().max(60).optional(),model:z.string().max(400).optional(),task:z.string().max(30).optional(),objective:z.string().max(16000).optional()});
 
 export async function handleAccount(request:Request,db:AccountDb|undefined,options:{credentialsKey?:string;bucket?:ProjectBucket}={}){
  const path=new URL(request.url).pathname.split('/').filter(Boolean).slice(2);
@@ -112,6 +113,21 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
     await db.prepare(body.id?'DELETE FROM account_memories WHERE user_id=? AND id=?':'DELETE FROM account_memories WHERE user_id=?').bind(...(body.id?[user.id,body.id]:[user.id])).run();return json({deleted:true});
    }
   }
+  if(path.join('/')==='conversation-search' && request.method==='POST'){
+   if(!profile.history_enabled)return json({results:[]});
+   const {query}=z.object({query:z.string().trim().min(1).max(160)}).parse(await boundedAccountJson(request,2000));
+   const matches=await db.prepare(`WITH hits AS (
+    SELECT c.id,c.title,c.updated_at,m.key AS position,m.value->>'$.id' AS messageId,
+     m.value->>'$.content' AS body,instr(lower(m.value->>'$.content'),lower(?)) AS offset
+    FROM account_conversations c,json_each(c.messages) m
+    WHERE c.user_id=? AND m.value->>'$.id'!='welcome'
+   ) SELECT id,title,messageId,substr(body,max(1,offset-42),128) AS excerpt,updated_at,position
+    FROM hits WHERE offset>0
+    UNION ALL SELECT id,title,NULL,title,updated_at,-1 FROM account_conversations
+    WHERE user_id=? AND instr(lower(title),lower(?))>0
+    ORDER BY updated_at DESC,position LIMIT 80`).bind(query,user.id,user.id,query).all();
+   return json({results:matches.results});
+  }
   if(path[0]==='conversations'&&path.length<=2){
    const id=path[1]?uuid.parse(path[1]):undefined;
    if(request.method==='GET'){
@@ -120,7 +136,8 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
    }
    if(request.method==='PUT'&&id){
     const value=z.object({messages:z.array(messageSchema).min(1).max(MAX_CONVERSATION_MESSAGES)}).strict().parse(await boundedAccountJson(request,MAX_CONVERSATION_BYTES));
-    const title=(value.messages.find(m=>m.role==='user')?.content??'Conversation').slice(0,100);
+    const branch=value.messages[0]?.branch;
+    const title=((branch?'↳ '+branch.name+' · ':'')+(value.messages.find(m=>m.role==='user')?.content??'Conversation')).slice(0,100);
     const row=await db.prepare(`INSERT INTO account_conversations(id,user_id,title,messages,updated_at)
      SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM account_profiles WHERE user_id=? AND history_enabled=1 AND data_version=?)
      AND ((SELECT COUNT(*) FROM account_conversations WHERE user_id=?)<100 OR EXISTS(SELECT 1 FROM account_conversations WHERE id=? AND user_id=?))

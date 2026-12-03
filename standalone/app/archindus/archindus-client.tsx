@@ -37,7 +37,10 @@ import "./oracle.css";
 import {AccountButton,AccountSettings,accountRequest,useAccount,type Thread} from './account-settings';
 
 const STORAGE_KEY = "archindus-native-conversation-v1";
+type Match = {id:string;title:string;messageId:string|null;excerpt:string};
+type Branch = {parentId:string;messageId:string;agentId:AgentId;personalityId?:string;name:string};
 type ConversationMessage = {
+  branch?: Branch;
   id: string; role: "user" | "assistant"; content: string; agentId?: AgentId;
   status: "complete" | "generating" | "stopped" | "error"; sourceText?: string;
   searchSuggestions?:string; receipt?: RoutingReceipt; run?: RunRecord; routeReason?: string; model?: string; imageUrl?: string; hadImage?: boolean; objective?: string; task?: TaskKind;
@@ -63,6 +66,23 @@ export default function ArchindusClient() {
   const [selectedPersonalityId,setSelectedPersonalityId]=useState<string>();
   const [selectedAgentId, setSelectedAgentId] = useState<AgentId>("architect");
   const [messages, setMessages] = useState<ConversationMessage[]>([INITIAL_MESSAGE]);
+  const [query,setQuery]=useState("");
+  const [search,setSearch]=useState<{key:string;hits:Match[];error?:boolean}>({key:"",hits:[]});
+  const [navigating,setNavigating]=useState(false);
+  const [deviceOnly, setDeviceOnly] = useState(false);
+  const canSync=Boolean(account?.authenticated && account.settings.historyEnabled && !temporary && !deviceOnly);
+  const term=query.trim();
+  const searchKey=JSON.stringify([account?.user?.id,term,threads]);
+  useEffect(()=>{
+    if(!term || !canSync)return;
+    let current=true;
+    const timer=setTimeout(()=>{
+      accountRequest('/conversation-search','POST',{query:term}).then(data=>{
+        if(current)setSearch({key:searchKey,hits:data.results});
+      }).catch(()=>{if(current)setSearch({key:searchKey,hits:[],error:true})});
+    },200);
+    return ()=>{current=false;clearTimeout(timer)};
+  },[searchKey,canSync,term]);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -87,7 +107,7 @@ export default function ArchindusClient() {
   const [mayFetchImage,setMayFetchImage] = useState(false);
   const [imageFiles,setImageFiles] = useState(false);
   const [retainedStorage,setRetainedStorage] = useState(false);
-  const [deviceOnly, setDeviceOnly] = useState(false);
+
 
   const [preference, setPreference] = useState<ModelPreference>("auto");
   const [preparingBrowser, setPreparingBrowser] = useState(false);
@@ -152,7 +172,7 @@ export default function ArchindusClient() {
           if (Array.isArray(value)) {
             const valid = value.filter((m): m is ConversationMessage => m && typeof m.id === "string" && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
               .map(m => ({ ...m, agentId: m.agentId ? canonicalAgentId(m.agentId) : undefined, selectedAgentId: m.selectedAgentId ? canonicalAgentId(m.selectedAgentId) : undefined, imageUrl: undefined, media: undefined, content: m.role === "assistant" ? finalAnswer(m.content) : m.content, status: m.status === "generating" ? "stopped" as const : m.status ?? "complete" as const }));
-            if (valid.length) { latestMessages.current = valid.slice(-MAX_CONVERSATION_MESSAGES); setMessages(latestMessages.current); const choice=restorePersonalitySelection(latestMessages.current,account?.personalities??[]);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId); }
+            if (valid.length) { latestMessages.current = valid.slice(-MAX_CONVERSATION_MESSAGES); setMessages(latestMessages.current); const choice=selectedRoute(latestMessages.current);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId); }
           }
         }
       } catch { setStorageError("Conversation history could not be restored on this browser."); }
@@ -186,9 +206,10 @@ export default function ArchindusClient() {
   useEffect(() => {
     latestMessages.current = messages;
     if (!hydrated||temporary||isGenerating||skipPersistence.current) return;
+    const syncId=threadId.current;
     const timer = window.setTimeout(() => {
       try {
-        if(account?.authenticated&&!deviceOnly){if(account.settings.historyEnabled)void saveThread(messages).catch(error=>setStorageError(error instanceof Error?error.message:'Your conversation could not be synced. Retry from History.'));}
+        if(account?.authenticated&&!deviceOnly){if(account.settings.historyEnabled)void saveThread(messages,syncId).catch(error=>setStorageError(error instanceof Error?error.message:'Your conversation could not be synced. Retry from History.'));}
         else if(!account?.authenticated||account.settings.historyEnabled)localStorage.setItem(storageKey, JSON.stringify(savedConversation(messages)));
       }
       catch { setStorageError("Browser storage is full or unavailable. Download your results before leaving."); }
@@ -227,17 +248,46 @@ export default function ArchindusClient() {
     return () => { window.removeEventListener("pagehide", suspend); controller.current?.abort(); runtime.current?.cancel(); imageRuntime.current?.cancel(); for (const url of urls) URL.revokeObjectURL(url); };
   }, [temporary,account?.user?.id,account?.settings.historyEnabled,deviceOnly]);
 
-  async function saveThread(value:ConversationMessage[]){
+  async function saveThread(value:ConversationMessage[],id=threadId.current){
     if(!account?.authenticated||!account.settings.historyEnabled||temporary||deviceOnly||skipPersistence.current||!value.some(m=>m.role==='user'))return;
-    const id=threadId.current;
-    const clean=savedConversation(value).map(m=>({id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
+    const clean=savedConversation(value).map(m=>({branch:m.branch,id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
     checkConversationPayload(clean);
     await accountRequest('/conversations/'+id,'PUT',{messages:clean});
     const list=await accountRequest('/conversations');setThreads(list.conversations);setStorageError('');
   }
-  const openThread=async(id:string)=>{
-    try{await saveThread(latestMessages.current);const data=await accountRequest('/conversations/'+id);stop();threadId.current=id;latestMessages.current=data.messages;setMessages(data.messages);const choice=restorePersonalitySelection(data.messages,account?.personalities??[]);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId);if(choice.missing)setFileError('This conversation’s personality was removed. Automatic routing is active.');setActiveMessageId(null);setFiles([]);filesById.current.clear();setTemporary(false);closeMobileHistory();setGalleryOpen(false);}
-    catch(e){setStorageError(e instanceof Error?e.message:'Conversation unavailable.')}
+  function selectedRoute(value:ConversationMessage[]){
+    const branch=value[0]?.branch;
+    if(branch && value.at(-1)?.id===branch.messageId && (!branch.personalityId || account?.personalities?.some(p=>p.id===branch.personalityId)))return {...branch,missing:false};
+    return restorePersonalitySelection(value,account?.personalities??[]);
+  }
+  function matchedAnswer(value:ConversationMessage[],id?:string|null){
+    const index=value.findIndex(m=>m.id===id);
+    return index<0?null:value.slice(index).find(m=>m.role==="assistant" && m.id!=="welcome")?.id??null;
+  }
+  async function branchHere(messageId:string,target:string){
+    if(!canSync || navigating || !target)return;
+    const personality=account?.personalities?.find(p=>p.id===target);
+    const agent=AGENTS.find(a=>a.id===(personality?.capability??target));
+    const index=messages.findIndex(m=>m.id===messageId);
+    if(!agent || index<0)return;
+    const branch={parentId:threadId.current,messageId,agentId:agent.id,personalityId:personality?.id,name:personality?.name??agent.name};
+    const prefix=messages.slice(0,index+1);
+    prefix[0]={...prefix[0],branch};
+    const id=requestId();
+    setNavigating(true);
+    try{
+      await saveThread(messages);
+      await saveThread(prefix,id);
+      threadId.current=id;latestMessages.current=prefix;setMessages(prefix);setActiveMessageId(messageId);
+      setSelectedAgentId(agent.id);setSelectedPersonalityId(personality?.id);setFiles([]);setInput("");setQuery("");voice.stop();inputRef.current?.focus();
+    }catch(e){setStorageError(e instanceof Error?e.message:"Could not save the branch.")}
+    finally{setNavigating(false)}
+  }
+  const openThread=async(id:string,matchId?:string|null)=>{
+    if(navigating)return;
+    setNavigating(true);
+    try{await saveThread(latestMessages.current);const data=await accountRequest('/conversations/'+id);stop();threadId.current=id;latestMessages.current=data.messages;setMessages(data.messages);const choice=selectedRoute(data.messages);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId);if(choice.missing)setFileError('This conversation’s personality was removed. Automatic routing is active.');setActiveMessageId(matchedAnswer(data.messages,matchId));setQuery('');setFiles([]);filesById.current.clear();setTemporary(false);closeMobileHistory();setGalleryOpen(false);}
+    catch(e){setStorageError(e instanceof Error?e.message:'Conversation unavailable.')}finally{setNavigating(false)}
   };
 
   const report = (value: RuntimeReport) => {
@@ -488,7 +538,12 @@ export default function ArchindusClient() {
     }
   };
   const sidebarState = historyOpen === undefined ? "auto" : historyOpen ? "open" : "closed";
-  return <div className="oracle-workspace-frame" data-history={sidebarState} onKeyDown={event => {
+  const localHits:Match[]=term?messages.flatMap(m=>{
+    const offset=m.content.toLowerCase().indexOf(term.toLowerCase());
+    return m.id==="welcome" || offset<0?[]:[{id:threadId.current,title:"Current conversation",messageId:m.id,excerpt:m.content.slice(Math.max(0,offset-42),offset+128)}];
+  }):[];
+  const hits=[...localHits,...(canSync && search.key===searchKey?search.hits.filter(h=>h.id!==threadId.current || !h.messageId):[])];
+  return <div inert={navigating} className="oracle-workspace-frame" data-history={sidebarState} onKeyDown={event => {
     if (event.key === "Escape" && historyOpen) {
       setHistoryOpen(false);
       requestAnimationFrame(() => document.getElementById("oracle-history-toggle")?.focus());
@@ -506,7 +561,15 @@ export default function ArchindusClient() {
         clear();
         closeMobileHistory();
       }}><Plus size={17} /> New conversation</button>
+      <input className="oracle-chat-search" type="search" aria-label="Search conversations" placeholder="Search conversations" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>
       <nav className="oracle-conversation-scroll" aria-label="Saved and current conversations">
+        {term ? <div className="oracle-history-list" aria-label="Search results">
+          {hits.map(hit=><button key={JSON.stringify([hit.id,hit.messageId])} disabled={isGenerating||uploading} onClick={()=>{
+            if(hit.id!==threadId.current){void openThread(hit.id,hit.messageId);return}
+            setActiveMessageId(matchedAnswer(messages,hit.messageId));setGalleryOpen(false);voice.stop();setQuery("");closeMobileHistory();
+          }}><strong>{hit.title}</strong><span>{hit.excerpt}</span></button>)}
+          <p role="status">{canSync && search.key!==searchKey?"Searching saved conversations…":canSync && search.error?"Saved conversation search is unavailable.":hits.length?"":"No matching conversations."}</p>
+        </div> : <>
         {account?.authenticated && account.settings.historyEnabled && !deviceOnly && threads.length > 0 &&
           <div className="account-thread-list">{threads.map(thread => <div key={thread.id}>
             <button type="button" disabled={isGenerating || uploading} title={thread.title}
@@ -530,6 +593,7 @@ export default function ArchindusClient() {
           <p className="oracle-conversations-empty">{temporary ? "Temporary chats aren’t saved." :
             account?.authenticated && !account.settings.historyEnabled ? "Chat history is off in Settings." :
             "Your conversations will appear here."}</p>}
+        </>}
       </nav>
     </aside>
     <button className="oracle-history-backdrop" type="button" aria-label="Close conversations" tabIndex={-1} onClick={closeMobileHistory} />
@@ -587,7 +651,13 @@ export default function ArchindusClient() {
         </> : <>
           <div className={`oracle-answer-content ${activeMessage.status === "error" || activeMessage.status === "stopped" ? "oracle-answer-error" : ""}`} role="status" aria-live="polite"><RichResponse content={finalAnswer(activeMessage.content)} /></div>
           {activeMessage.media?.length ? <MediaGallery items={activeMessage.media} /> : activeMessage.imageUrl ? <MediaGallery items={[{ id: activeMessage.id, url: activeMessage.imageUrl, kind: "image", name: "ounumi-image.png", prompt: activeMessage.objective ?? activePrompt }]} /> : activeMessage.hadImage ? <p className="oracle-notice">This media belonged to an earlier session. Use your saved file or regenerate it.</p> : null}
-          <div className="oracle-answer-actions"><button type="button" aria-label="Copy response" onClick={() => void copy(activeMessage)}>{copied === activeMessage.id ? <Check size={15} /> : <Copy size={15} />}{copied === activeMessage.id ? "Copied" : "Copy"}</button>
+          {canSync && messages[0]?.branch && <button type="button" className="oracle-parent" disabled={isGenerating||uploading} onClick={()=>void openThread(messages[0].branch!.parentId,messages[0].branch!.messageId)}>Open parent conversation · {messages[0].branch!.name} branch</button>}
+          <div className="oracle-answer-actions">
+            {canSync && <select aria-label="Branch with another agent" value="" disabled={isGenerating||uploading} onChange={e=>void branchHere(activeMessage.id,e.target.value)}>
+              <option value="">Branch with another agent…</option>
+              {AGENTS.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+              {account?.personalities?.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>}<button type="button" aria-label="Copy response" onClick={() => void copy(activeMessage)}>{copied === activeMessage.id ? <Check size={15} /> : <Copy size={15} />}{copied === activeMessage.id ? "Copied" : "Copy"}</button>
             {voice.enabled && activeMessage.status === "complete" ? <button type="button" onClick={() => (voice.speaking||voice.preparing) ? voice.stop() : voice.speak(activeMessage.content)}>{voice.speaking ? <Square size={14} /> : <Volume2 size={16} />}{voice.preparing?"Stop voice setup":voice.speaking ? "Stop voice" : "Listen"}</button> : null}
             {activeIndex === answers.length - 1 ? <button type="button" disabled={isGenerating || uploading} onClick={() => void executePrompt(activeMessage.sourceText ?? "", activeMessage.id)}><RotateCcw size={15} />{activeMessage.status === "error" || activeMessage.status === "stopped" ? "Retry" : "Regenerate"}</button> : null}
             {activeMessage.status === "complete" && !activeMessage.hadImage ? <details className="oracle-save"><summary>Save response</summary><ArtifactCards text={activeMessage.content} /></details> : null}
