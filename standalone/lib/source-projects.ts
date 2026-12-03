@@ -24,7 +24,7 @@ const file=z.object({
  return !pages.length || (/\.pdf$/i.test(file.name) && new Set(pages.map(p => p.page)).size === pages.length
    && pages.reduce((n, p) => n + p.text.length, 0) <= MAX_PROJECT_TEXT);
 }, 'Reviewed text must refer to distinct pages of a PDF within the project text limit.');
-const bundle=z.object({title:z.string().trim().min(1).max(120),revision:idSchema.nullable(),files:z.array(file).min(1).max(3),briefs:z.array(brief).max(12)}).strict().refine(value=>{
+const bundle=z.object({instructions:z.string().max(1500).optional(),preferredAgent:z.enum(['architect','satoshi','socrates','datadoc','ounumi','wolf']).optional(),title:z.string().trim().min(1).max(120),revision:idSchema.nullable(),files:z.array(file).min(0).max(3),briefs:z.array(brief).max(12)}).strict().refine(value=>{
  const ids=new Set(value.files.map(f=>f.id));
  return value.briefs.every(b=>b.sources.every(s=>ids.has(s.fileId))&&b.findings.every(f=>f.source<b.sources.length));
 },'Every citation must point to a passage in a project file.');
@@ -32,7 +32,8 @@ export type SourceBundle=z.infer<typeof bundle>;
 type Row={id:string;title:string;revision:string;object_key:string;updated_at:number};
 export async function handleProjects(req:Request,db:AccountDb,bucket:ProjectBucket|undefined,owner:string,version:string,path:string[]){
  if(!bucket)return json({error:'Project file storage is unavailable.'},503);
- if(path.length>2||path[1]&&!idSchema.safeParse(path[1]).success)return json({error:'Invalid project.'},400);
+ const contextOnly=path.length===3 && path[2]==='context' && req.method==='GET';
+ if((path.length>2&&!contextOnly)||path[1]&&!idSchema.safeParse(path[1]).success)return json({error:'Invalid project.'},400);
  const id=path[1];
  if(!id&&req.method==='GET'){const rows=await db.prepare('SELECT id,title,revision,updated_at AS updatedAt FROM source_projects WHERE user_id=? ORDER BY updated_at DESC LIMIT 30').bind(owner).all();return json({projects:rows.results})}
  if(!id)return json({error:'Choose a project.'},400);
@@ -40,6 +41,12 @@ export async function handleProjects(req:Request,db:AccountDb,bucket:ProjectBuck
  if(req.method==='GET'){
    if(!current)return json({error:'Project not found.'},404);
    const object=await bucket.get(current.object_key);if(!object)return json({error:'Project file unavailable.'},503);
+   if(contextOnly){
+     const data:SourceBundle=JSON.parse(await object.text());
+     const latest=data.briefs.at(-1);
+     return json({title:data.title,instructions:data.instructions??'',preferredAgent:data.preferredAgent??'architect',
+       sources:latest?.decisionBlocked?[]:(latest?.sources??[]).slice(0,4).map(s=>({name:s.fileName,location:s.location,text:s.text.slice(0,550)}))});
+   }
    return new Response(await object.text(),{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff'}});
  }
  if(req.method==='DELETE'){

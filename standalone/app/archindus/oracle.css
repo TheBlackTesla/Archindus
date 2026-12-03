@@ -315,3 +315,12 @@
 .oracle-chat-search,.oracle-answer-actions select,.oracle-parent { color: #e7edf2; background: #15202a; border: 1px solid #394a56; border-radius: 8px; padding: 7px 9px; max-width: 100%; }
 .oracle-chat-search { width: 100%; }
 .oracle-conversations .oracle-history-list span { display: block; white-space: normal; overflow-wrap: anywhere; color: #b8c8d4; font-size: 13px; }
+.project-choice,.response-editor label { display: grid; gap: 4px; }
+.project-choice,.project-workspace-link { font-size: 14px; }
+.project-choice select,.response-editor select,.response-editor textarea,.response-editor input,.response-editor button { max-width: 100%; padding: 6px 8px; border: 1px solid #394a56; color: #e7edf2; background: #111a21; border-radius: 6px; }
+.response-editor { margin-block: 10px; }
+.response-editor summary { cursor: pointer; }
+.response-editor label,.response-editor section { margin: 9px 0; }
+.response-editor textarea { width: 100%; font: 14px/1.5 monospace; resize: vertical; }
+.response-editor pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.oracle-composer-meta button[aria-pressed=true] { color: #c7edff; text-decoration: underline; }

@@ -156,3 +156,16 @@ test('a qualified clause survives a duplicate unconditional clause on another pa
   const qualification=brief.findings.find(f=>f.text.includes('estimate'));
   assert.equal(brief.sources[qualification.source].page,2);
 });
+
+test('a project can start without files and its chat context is scoped to the account',async()=>{
+ const owner='context-owner',other='context-other',path='/projects/'+crypto.randomUUID();
+ for(const user of [owner,other])versions[user]=(await (await account(user)).json()).user.version;
+ const project={title:'Sphere',revision:null,files:[],briefs:[],preferredAgent:'satoshi',instructions:'Use metric units'};
+ assert.equal((await account(owner,path,'PUT',project)).status,200);
+ assert.deepEqual(await (await account(owner,path+'/context')).json(),{title:'Sphere',preferredAgent:'satoshi',instructions:'Use metric units',sources:[]});
+ assert.equal((await account(other,path+'/context')).status,404);
+ const chat='/conversations/'+crypto.randomUUID(),messages=[{id:'u',role:'user',content:'Draw the sphere',status:'complete',projectId:path.split('/').pop()},{id:'a',role:'assistant',content:'Draft',status:'complete',drafts:{0:'Edited draft'}}];
+ assert.equal((await account(owner,chat,'PUT',{messages})).status,200);
+ assert.deepEqual((await (await account(owner,chat)).json()).messages,messages);
+ assert.equal((await (await account(owner,'/conversations')).json()).conversations[0].projectId,messages[0].projectId);
+});

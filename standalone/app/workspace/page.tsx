@@ -7,6 +7,7 @@ import {downloadText,type Attachment} from '../archindus/artifacts';
 import {briefMarkdown,buildBrief,type Brief,type Passage} from '../archindus/evidence';
 import {ScanReview} from './scan-review';
 import {documentPages, MAX_PROJECT_TEXT, type ReviewedPage} from '../../lib/document-pages';
+import {AGENTS,type AgentId} from '../archindus/agents';
 import type {SourceBundle} from '../../lib/source-projects';
 import './workspace.css';
 
@@ -21,6 +22,7 @@ function decode(name:string,data:string){
 }
 export default function Workspace(){
   const {account}=useAccount(), [local,setLocal]=useState(true), [title,setTitle]=useState('Untitled project'),[docs,setDocs]=useState<DocumentFile[]>([]),[question,setQuestion]=useState(''),[briefs,setBriefs]=useState<Brief[]>([]),[index,setIndex]=useState(0),[selected,setSelected]=useState<Passage>(),[projects,setProjects]=useState<ProjectItem[]>([]),[revision,setRevision]=useState<string|null>(null),[id,setId]=useState(''),[busy,setBusy]=useState(''),[notice,setNotice]=useState(''),[dirty,setDirty]=useState(false);
+  const [instructions,setInstructions]=useState(""),[preferredAgent,setPreferredAgent]=useState<AgentId>("architect");
   const [scanId,setScanId]=useState(''), [dragging,setDragging]=useState(false);
   const urls=useRef(new Set<string>()),working=useRef(false),viewer=useRef<HTMLDivElement>(null),live=useRef(true);
   useEffect(()=>{live.current=true;setLocal(localStorage.getItem('archindus-device-only')==='true');setId(requestId());const issued=urls.current;return()=>{live.current=false;for(const url of issued)URL.revokeObjectURL(url);issued.clear()}},[]);
@@ -96,18 +98,18 @@ export default function Workspace(){
       const r=await fetch('/examples/'+name);if(!r.ok)throw Error('The example could not be loaded.');
       return read(new File([await r.blob()],name,{type:'application/pdf'}));
     }));
-    replace(loaded);setId(requestId());setRevision(null);setTitle('Pilot proposal comparison');setQuestion(sampleQuestion);setBriefs([buildBrief(sampleQuestion,loaded.map(d=>d.attachment))]);setIndex(0);setDirty(true);if(scanned)setScanId(loaded[1].attachment.id);
+    setInstructions('');setPreferredAgent('architect');replace(loaded);setId(requestId());setRevision(null);setTitle('Pilot proposal comparison');setQuestion(sampleQuestion);setBriefs([buildBrief(sampleQuestion,loaded.map(d=>d.attachment))]);setIndex(0);setDirty(true);if(scanned)setScanId(loaded[1].attachment.id);
   }
   async function save(){
     const files=await Promise.all(docs.map(async d=>({id:d.attachment.id,name:d.attachment.name,data:await encode(d.file),...(d.attachment.reviewedPages?.length?{reviewedPages:d.attachment.reviewedPages}:{})})));
-    const result=await accountRequest('/projects/'+id,'PUT',{title,revision,files,briefs});
+    const result=await accountRequest('/projects/'+id,'PUT',{title,revision,files,briefs,instructions,preferredAgent});
     setRevision(result.revision);setDirty(false);setNotice('Saved to your account.');await refreshList();
   }
   async function open(project:ProjectItem){
     if(!allowReplace())return;
     const data:SourceBundle=await accountRequest('/projects/'+project.id);
     const loaded=await readSet(data.files.map(f=>read(decode(f.name,f.data),f.id,f.reviewedPages)));
-    replace(loaded);setTitle(data.title);setRevision(data.revision);setId(project.id);setBriefs(data.briefs);setIndex(Math.max(0,data.briefs.length-1));setQuestion(data.briefs.at(-1)?.question??'');setDirty(false);
+    setInstructions(data.instructions??'');setPreferredAgent(data.preferredAgent??'architect');replace(loaded);setTitle(data.title);setRevision(data.revision);setId(project.id);setBriefs(data.briefs);setIndex(Math.max(0,data.briefs.length-1));setQuestion(data.briefs.at(-1)?.question??'');setDirty(false);
   }
   function ask(){
     const next=buildBrief(question.trim(),docs.map(d=>d.attachment));const items=[...briefs,next].slice(-12);
@@ -125,6 +127,8 @@ export default function Workspace(){
   return <main className="source-work"><header><a href="/">Archindus</a><span>Document workspace</span></header>
     <div className="work-intro"><h1>Document workspace</h1><p>Ask a question across your files. Open any citation to check the original passage.</p></div>
     <div className="work-grid"><aside><h2>Project</h2><label>Project name<input value={title} maxLength={120} onChange={e=>{setTitle(e.target.value);setDirty(true)}}/></label>
+    <label>Project instructions<textarea value={instructions} maxLength={1500} rows={3} onChange={e=>{setInstructions(e.target.value);setDirty(true)}}/></label>
+    <label>Preferred agent<select value={preferredAgent} onChange={e=>{setPreferredAgent(e.target.value as AgentId);setDirty(true)}}>{AGENTS.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     <h3>Sources</h3>{docs.length?<ul className="work-sources">{docs.map(d=>{
       const pages=documentPages(d.attachment).filter(p=>p.eligible);
       const pending=pages.filter(p=>!p.reviewed).length;
@@ -142,8 +146,8 @@ export default function Workspace(){
     </div>
     <button disabled={controlsDisabled} onClick={()=>void run('Loading examples',()=>sample())}>Try two sample proposals</button>
     <button disabled={controlsDisabled} onClick={()=>void run('Loading scanned example',()=>sample(true))}>Try a scanned proposal</button>
-    {canSave?<button disabled={controlsDisabled||!docs.length||!title.trim()} onClick={()=>void run('Saving project',save)}>Save project</button>:<p>{local?'Device-only processing is active.':account?.authenticated?'Enable account history to save projects.':<><a href="/auth">Sign in</a> to save projects across devices.</>}</p>}
-    <button disabled={controlsDisabled} onClick={()=>{if(!allowReplace())return;replace([]);setQuestion('');setTitle('Untitled project');setBriefs([]);setId(requestId());setRevision(null);setDirty(false);setNotice('')}}>New project</button>
+    {canSave?<button disabled={controlsDisabled||!title.trim()} onClick={()=>void run('Saving project',save)}>Save project</button>:<p>{local?'Device-only processing is active.':account?.authenticated?'Enable account history to save projects.':<><a href="/auth">Sign in</a> to save projects across devices.</>}</p>}
+    <button disabled={controlsDisabled} onClick={()=>{if(!allowReplace())return;replace([]);setInstructions('');setPreferredAgent('architect');setQuestion('');setTitle('Untitled project');setBriefs([]);setId(requestId());setRevision(null);setDirty(false);setNotice('')}}>New project</button>
     {canSave&&projects.length>0?<><h3>Saved projects</h3>{projects.map(p=><button className="work-saved" key={p.id} disabled={controlsDisabled} onClick={()=>void run('Opening project',()=>open(p))}>{p.title}</button>)}</>:null}
     {canSave&&revision?<button disabled={controlsDisabled} onClick={()=>void run('Deleting project',async()=>{if(!window.confirm('Delete this saved project and its original files?'))return;await accountRequest('/projects/'+id,'DELETE',{});setRevision(null);setId(requestId());setNotice('Deleted the saved copy.');await refreshList()})}>Delete saved project</button>:null}</aside>
     <section>{scan&&<ScanReview key={scan.attachment.id} file={scan.file} url={scan.url} attachment={scan.attachment}

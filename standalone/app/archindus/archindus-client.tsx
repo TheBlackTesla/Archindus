@@ -1,6 +1,8 @@
 "use client";
 import {MAX_CONVERSATION_MESSAGES,checkConversationPayload} from "./conversation-limits";
 import type {RoutingReceipt} from "./routing-receipt";
+import {ResponseEditor,type EditorDrafts} from "./response-editor";
+import {needsLiveSearch} from "./freshness";
 import {ResponseFeedback} from "./response-feedback";
 import {runModelLabel} from './run-record';
 import { requestId } from "./request-id";
@@ -40,7 +42,7 @@ const STORAGE_KEY = "archindus-native-conversation-v1";
 type Match = {id:string;title:string;messageId:string|null;excerpt:string};
 type Branch = {parentId:string;messageId:string;agentId:AgentId;personalityId?:string;name:string};
 type ConversationMessage = {
-  branch?: Branch;
+  projectId?:string; drafts?:EditorDrafts; branch?: Branch;
   id: string; role: "user" | "assistant"; content: string; agentId?: AgentId;
   status: "complete" | "generating" | "stopped" | "error"; sourceText?: string;
   searchSuggestions?:string; receipt?: RoutingReceipt; run?: RunRecord; routeReason?: string; model?: string; imageUrl?: string; hadImage?: boolean; objective?: string; task?: TaskKind;
@@ -71,6 +73,26 @@ export default function ArchindusClient() {
   const [navigating,setNavigating]=useState(false);
   const [deviceOnly, setDeviceOnly] = useState(false);
   const canSync=Boolean(account?.authenticated && account.settings.historyEnabled && !temporary && !deviceOnly);
+  const [projects,setProjects]=useState<{id:string;title:string}[]>([]);
+  const [webSearch,setWebSearch]=useState(false);
+  const projectId=canSync?messages[0]?.projectId:undefined;
+  useEffect(()=>{
+    let alive=true;
+    if(canSync)accountRequest('/projects').then(data=>{if(alive)setProjects(data.projects??[])}).catch(()=>{if(alive)setProjects([])});
+    else setProjects([]);
+    return ()=>{alive=false};
+  },[canSync,account?.user?.id]);
+  async function chooseProject(id:string){
+    setNavigating(true);
+    try{
+      if(id){
+        const context=await accountRequest('/projects/'+id+'/context');
+        setSelectedAgentId(canonicalAgentId(context.preferredAgent));setSelectedPersonalityId(undefined);
+      }
+      setMessages(current=>current.map((m,i)=>i===0?{...m,projectId:id||undefined}:m));
+    }catch(e){setStorageError(e instanceof Error?e.message:'Project unavailable.')}
+    finally{setNavigating(false)}
+  }
   const term=query.trim();
   const searchKey=JSON.stringify([account?.user?.id,term,threads]);
   useEffect(()=>{
@@ -250,7 +272,7 @@ export default function ArchindusClient() {
 
   async function saveThread(value:ConversationMessage[],id=threadId.current){
     if(!account?.authenticated||!account.settings.historyEnabled||temporary||deviceOnly||skipPersistence.current||!value.some(m=>m.role==='user'))return;
-    const clean=savedConversation(value).map(m=>({branch:m.branch,id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
+    const clean=savedConversation(value).map(m=>({drafts:m.drafts,projectId:m.projectId,branch:m.branch,id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
     checkConversationPayload(clean);
     await accountRequest('/conversations/'+id,'PUT',{messages:clean});
     const list=await accountRequest('/conversations');setThreads(list.conversations);setStorageError('');
@@ -279,7 +301,7 @@ export default function ArchindusClient() {
       await saveThread(messages);
       await saveThread(prefix,id);
       threadId.current=id;latestMessages.current=prefix;setMessages(prefix);setActiveMessageId(messageId);
-      setSelectedAgentId(agent.id);setSelectedPersonalityId(personality?.id);setFiles([]);setInput("");setQuery("");voice.stop();inputRef.current?.focus();
+      setSelectedAgentId(agent.id);setSelectedPersonalityId(personality?.id);setFiles([]);setInput("");setQuery("");setWebSearch(false);voice.stop();inputRef.current?.focus();
     }catch(e){setStorageError(e instanceof Error?e.message:"Could not save the branch.")}
     finally{setNavigating(false)}
   }
@@ -373,10 +395,14 @@ export default function ArchindusClient() {
         if(safe && firstTextMs===undefined)firstTextMs=performance.now()-started;
         neuralActivity.current++; patch(id,{content:safe});
       };
+      // Web requests are kept separate from private project excerpts.
+      const context=projectId && (attached.length || !needsLiveSearch(objective,history))?await accountRequest('/projects/'+projectId+'/context'):undefined;
+      if(context)hostedRuntime.current.referenceOnly=true;
       const result = await executeObjective(objective, selected, history, attached, {
         modes, signal: abort.signal,
         status: (status, plan) => { setProgressText(status); if (plan) { patch(id, { agentId: plan.primaryId, routeReason: plan.reason, objective: plan.objective, task: plan.task }); } },
         infer: async (mode, action, plan, prompt, context) => {
+          if(context)prompt+="\n\nProject instructions and reference excerpts: "+JSON.stringify(context);
           beginAttempt(engineLabel[mode]); onPartial("");
           if(mode!=='hosted'&&personality)prompt=personalityContext(personality)+'\n\n'+prompt;
           if(mode!=='hosted'&&account?.authenticated&&!temporary){
@@ -451,7 +477,7 @@ export default function ArchindusClient() {
   const chooseProcessing = (value: string) => {
     voice.stop();
     const onlyThisDevice = value === "device";
-    setDeviceOnly(onlyThisDevice); if(!onlyThisDevice)setMayFetchImage(false);
+    setDeviceOnly(onlyThisDevice); if(onlyThisDevice)setWebSearch(false); if(!onlyThisDevice)setMayFetchImage(false);
     try { localStorage.setItem("archindus-device-only", String(onlyThisDevice)); }
     catch { setStorageError("Your processing choice applies to this tab. Browser storage is unavailable, so select it again on your next visit."); }
   };
@@ -482,7 +508,7 @@ export default function ArchindusClient() {
     try { localStorage.setItem("archindus-model-preference", value); } catch { /* Tab preference still applies. */ }
   };
   const resetConversation = () => {
-    stop(); setActiveMessageId(null); setGalleryOpen(false); setHistoryOpen(false); setMessages([INITIAL_MESSAGE]); latestMessages.current = [INITIAL_MESSAGE]; setFiles([]); filesById.current.clear();
+    setWebSearch(false);stop(); setActiveMessageId(null); setGalleryOpen(false); setHistoryOpen(false); setMessages([INITIAL_MESSAGE]); latestMessages.current = [INITIAL_MESSAGE]; setFiles([]); filesById.current.clear();
     threadId.current=requestId();
     for (const url of imageUrls.current) URL.revokeObjectURL(url); imageUrls.current.clear();
     try { localStorage.removeItem(storageKey); } catch { /* Browser storage can be disabled. */ }
@@ -507,7 +533,7 @@ export default function ArchindusClient() {
     try { await navigator.clipboard.writeText(finalAnswer(message.content)); setCopied(message.id); }
     catch { setRuntimeError("Copy was unavailable. Use a download button to keep the response."); }
   };
-  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void executePrompt(input); };
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if(webSearch&&!deviceOnly&&!files.length){setWebSearch(false);void executePrompt('/search '+input)}else void executePrompt(input); };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
   };
@@ -561,6 +587,10 @@ export default function ArchindusClient() {
         clear();
         closeMobileHistory();
       }}><Plus size={17} /> New conversation</button>
+      <a className="project-workspace-link" href="/workspace">Project workspace</a>
+      {canSync && (projects.length>0||projectId) && <label className="project-choice">Conversation project<select disabled={isGenerating||uploading} value={projectId??""} onChange={e=>void chooseProject(e.target.value)}>
+        <option value="">No project</option>{projectId&&!projects.some(p=>p.id===projectId)&&<option value={projectId}>Unavailable project</option>}{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}
+      </select></label>}
       <input className="oracle-chat-search" type="search" aria-label="Search conversations" placeholder="Search conversations" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>
       <nav className="oracle-conversation-scroll" aria-label="Saved and current conversations">
         {term ? <div className="oracle-history-list" aria-label="Search results">
@@ -571,7 +601,7 @@ export default function ArchindusClient() {
           <p role="status">{canSync && search.key!==searchKey?"Searching saved conversations…":canSync && search.error?"Saved conversation search is unavailable.":hits.length?"":"No matching conversations."}</p>
         </div> : <>
         {account?.authenticated && account.settings.historyEnabled && !deviceOnly && threads.length > 0 &&
-          <div className="account-thread-list">{threads.map(thread => <div key={thread.id}>
+          <div className="account-thread-list">{threads.filter(thread=>!projectId||thread.projectId===projectId).map(thread => <div key={thread.id}>
             <button type="button" disabled={isGenerating || uploading} title={thread.title}
               aria-current={thread.id === threadId.current && !temporary ? "true" : undefined}
               onClick={() => void openThread(thread.id)}>{thread.title}</button>
@@ -662,6 +692,7 @@ export default function ArchindusClient() {
             {activeIndex === answers.length - 1 ? <button type="button" disabled={isGenerating || uploading} onClick={() => void executePrompt(activeMessage.sourceText ?? "", activeMessage.id)}><RotateCcw size={15} />{activeMessage.status === "error" || activeMessage.status === "stopped" ? "Retry" : "Regenerate"}</button> : null}
             {activeMessage.status === "complete" && !activeMessage.hadImage ? <details className="oracle-save"><summary>Save response</summary><ArtifactCards text={activeMessage.content} /></details> : null}
           </div>
+          {activeMessage.status==="complete" && !activeMessage.hadImage && <ResponseEditor key={activeMessage.id} text={finalAnswer(activeMessage.content)} drafts={activeMessage.drafts} save={drafts=>patch(activeMessage.id,{drafts})} agent={selectedAgentId} personalityId={selectedPersonalityId} online={!deviceOnly}/>}
           {activeMessage.searchSuggestions?<iframe title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" style={{width:'100%',height:150,border:0}} srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src https: data:; font-src https:;">'+activeMessage.searchSuggestions}/>:null}
           {account?.authenticated&&account.settings.historyEnabled&&!temporary&&!deviceOnly&&activeMessage.status==="complete"&&activeMessage.model?<ResponseFeedback key={activeMessage.id} conversationId={threadId.current} messageId={activeMessage.id} save={()=>saveThread(latestMessages.current)}/>:null}
           {activeMessage.status === "complete" && /```/.test(activeMessage.content) ? <div className="oracle-source-files"><ArtifactCards text={activeMessage.content} compact /></div> : null}
@@ -693,7 +724,7 @@ export default function ArchindusClient() {
         <button type="button" className={`oracle-voice ${voice.enabled ? "active" : ""}`} aria-label={`Turn voice ${voice.enabled ? "off" : "on"}`} aria-pressed={voice.enabled} disabled={!voice.supported} title={voice.supported ? (deviceOnly?"Read using a local device voice":voice.remoteConfigured?"Read with Archindus’s ElevenLabs voice":"Read using a browser voice · ElevenLabs setup pending") : "Voice is unavailable in this browser"} onClick={() => voice.toggle(!voice.enabled)}>{voice.enabled ? <Waves size={18} /> : <VolumeX size={18} />}<span>Voice {voice.preparing?"preparing":voice.enabled ? "on" : "off"}</span></button>
         {isGenerating ? <button type="button" className="oracle-send oracle-stop" aria-label="Stop generation" onClick={stop}><Square size={16} fill="currentColor" /></button> : <button type="submit" className="oracle-send" aria-label="Send message" disabled={!input.trim() || uploading || !hydrated}><ArrowUp size={22} strokeWidth={1.7} /></button>}
       </form>
-      <div className="oracle-composer-meta"><button type="button" onClick={() => setSettingsOpen(true)} id="oracle-processing-note">{temporary?'Temporary · no history or memory':deviceOnly ? "On device only" : "Automatic"}<span className="oracle-meta-separator">·</span>{mayFetchImage && deviceOnly ? "Image download enabled" : "Archindus"}{selectedPersonalityId?" / "+(account?.personalities?.find(p=>p.id===selectedPersonalityId)?.name??"Unavailable personality"):selectedAgentId!=="architect"?" / "+selectedAgent.name:""}</button><span className="oracle-key-hint">Enter to send</span></div>
+      <div className="oracle-composer-meta"><button type="button" onClick={() => setSettingsOpen(true)} id="oracle-processing-note">{temporary?'Temporary · no history or memory':deviceOnly ? "On device only" : "Automatic"}<span className="oracle-meta-separator">·</span>{mayFetchImage && deviceOnly ? "Image download enabled" : "Archindus"}{selectedPersonalityId?" / "+(account?.personalities?.find(p=>p.id===selectedPersonalityId)?.name??"Unavailable personality"):selectedAgentId!=="architect"?" / "+selectedAgent.name:""}</button><button type="button" disabled={!hydrated||isGenerating||deviceOnly||files.length>0} aria-pressed={webSearch&&!deviceOnly&&!files.length} onClick={()=>setWebSearch(!webSearch)} title="Search online sources for the next message">Search the web{webSearch&&!deviceOnly&&!files.length?" · On":""}</button></div>
     </div>
   </main></div>;
 }

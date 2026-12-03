@@ -28,7 +28,7 @@ export async function executeObjective(input: string, selected: AgentId, history
   if(!files.length && needsLiveSearch(input,history)){
     if(!ports.modes.includes('hosted'))return {plan,model:'Archindus · live verification unavailable',text:'This question needs live web verification. Online search is unavailable in this mode. Switch to Automatic and retry; I will not guess from offline knowledge.'};
     ports.status('Checking live web sources',plan);
-    try{const result=await ports.infer('hosted','generate',plan,input,history);check();return {plan,text:result.text??'Live verification was unavailable. Please retry.',model:result.model??'Archindus · live verification unavailable'};}
+    try{const result=await ports.infer('hosted','generate',plan,input,/^\/search\b/i.test(input)?[]:history);check();return {plan,text:result.text??'Live verification was unavailable. Please retry.',model:result.model??'Archindus · live verification unavailable'};}
     catch{check();return {plan,model:'Archindus · live verification unavailable',text:'Live verification is unavailable right now. Please retry; I will not substitute an outdated offline answer.'};}
   }
   const quick = quickReply(input, selected, history);

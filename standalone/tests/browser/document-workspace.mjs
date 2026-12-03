@@ -140,6 +140,18 @@ try {
   await page.getByText('Later answer',{exact:true}).waitFor();
   console.log('Passed mobile search, agent branch creation and navigation back to the original exchange.');
 
+  await page.getByText('Edit document or code',{exact:true}).click();
+  await page.getByRole('textbox',{name:'Working copy'}).fill('Edited in the workspace');
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download edited file'}).click();
+  assert.equal((await download).suggestedFilename(),'response.md');
+  const searchToggle=page.getByRole('button',{name:'Search the web'});
+  await searchToggle.click();
+  assert.equal(await searchToggle.getAttribute('aria-pressed'),'true');
+  await searchToggle.click();
+  assert.equal(await searchToggle.getAttribute('aria-pressed'),'false');
+  console.log('Passed mobile editor export and explicit web search selection.');
+
 } finally {
   await browser.close();
 }

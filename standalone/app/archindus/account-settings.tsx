@@ -7,7 +7,7 @@ import {UserRound,SlidersHorizontal,Brain,Shield,LogIn,Trash2,Download,Plus,Chec
 
 export type PersonalSettings={displayName:string;instructions:string;memoryEnabled:boolean;historyEnabled:boolean;modelPolicy:'auto'|'economy'|'quality'};
 export type Account={personalities?:Personality[];authenticated:boolean;user?:{id:string;email:string;version:string;provider?:'email'|'chatgpt'};settings:PersonalSettings;memories:{id:string;content:string;createdAt:number}[]};
-export type Thread={id:string;title:string;updatedAt:number};
+export type Thread={projectId?:string;id:string;title:string;updatedAt:number};
 let accountVersion='';
 export async function accountRequest(path='',method='GET',body?:unknown){
  const response=await fetch('/api/account'+path,{method,cache:'no-store',headers:body!==undefined?{'Content-Type':'application/json','X-Archindus-Account-Version':accountVersion}:undefined,body:body!==undefined?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
