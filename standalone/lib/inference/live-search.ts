@@ -76,9 +76,13 @@ export function openAISearchResult(data:any,now:number){
  const result=groundedResult({candidates:[{finishReason:'STOP',content:{parts:[{text}]},groundingMetadata:{webSearchQueries:['completed web search'],groundingChunks:chunks,groundingSupports:supports}}]},now);
  return {...result,text:result.text.replace(/cite[^]*/g,''),model:`GPT-6 Luna (${data.model??'gpt-6-luna'}) · OpenAI Web Search`};
 }
-export async function liveSearchWithFallback(request:Request,objective:string,history:{role:string;content:string}[],deps:Parameters<typeof liveSearch>[3]&{openAIKey?:string}){
+export async function liveSearchWithFallback(request:Request,objective:string,history:{role:string;content:string}[],deps:Parameters<typeof liveSearch>[3]&{openAIKey?:string;searchBudget?:number}){
  const common={...deps,accountingSecret:deps.accountingSecret??deps.openAIKey??deps.key};
- const first=await liveSearch(request,objective,history,common),initial=await first.clone().json();
+ const cap=deps.searchBudget??300000;
+ const first=cap>=250000?await liveSearch(request,objective,history,common):Response.json({text:SEARCH_UNAVAILABLE,model:"Archindus · live verification unavailable",searchRetryable:true});
+ const initial=await first.clone().json();
+ const reserved=initial.receipt?.attempts?.reduce((sum:number,a:{reservedMicrodollars:number})=>sum+a.reservedMicrodollars,0)??0;
+ if(reserved+50000>cap)return first;
  if(!initial.searchRetryable||!deps.openAIKey)return first;
  const id=deps.id+':web',now=Date.now(),amount=50000;
  const client=await clientKey(request,common.accountingSecret!,new Date(now).toISOString().slice(0,10));

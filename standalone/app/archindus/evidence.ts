@@ -4,7 +4,7 @@ import { parseCsv } from './artifacts';
 
 export type Passage = { fileId: string; fileName: string; location: string; text: string; page?: number };
 export type Finding = { text: string; source: number };
-export type Brief = { question: string; sources: Passage[]; findings: Finding[]; review: string[]; summary: string; decisionBlocked?: boolean; modelReview?: {text:string;model:string} };
+export type Brief = { selectedFileIds?:string[]; question: string; sources: Passage[]; findings: Finding[]; review: string[]; summary: string; decisionBlocked?: boolean; modelReview?: {text:string;model:string} };
 
 function words(value: string) {
   const groups = [

@@ -42,7 +42,7 @@ const STORAGE_KEY = "archindus-native-conversation-v1";
 type Match = {id:string;title:string;messageId:string|null;excerpt:string};
 type Branch = {parentId:string;messageId:string;agentId:AgentId;personalityId?:string;name:string};
 type ConversationMessage = {
-  projectId?:string; drafts?:EditorDrafts; branch?: Branch;
+  searchBudget?:number; projectId?:string; drafts?:EditorDrafts; branch?: Branch;
   id: string; role: "user" | "assistant"; content: string; agentId?: AgentId;
   status: "complete" | "generating" | "stopped" | "error"; sourceText?: string;
   searchSuggestions?:string; receipt?: RoutingReceipt; run?: RunRecord; routeReason?: string; model?: string; imageUrl?: string; hadImage?: boolean; objective?: string; task?: TaskKind;
@@ -86,6 +86,7 @@ export default function ArchindusClient() {
   const canSync=Boolean(account?.authenticated && account.settings.historyEnabled && !temporary && !deviceOnly);
   const [projects,setProjects]=useState<{id:string;title:string}[]>([]);
   const [scope,setScope]=useState("all");
+  const [budget,setBudget]=useState(50000);
   const [research,setResearch]=useState(false),[plan,setPlan]=useState("Find primary sources, compare the evidence, and identify unresolved questions.");
   const [comparison,setComparison]=useState<{thread:string;message:ConversationMessage}>();
   const [webSearch,setWebSearch]=useState(false);
@@ -286,7 +287,7 @@ export default function ArchindusClient() {
 
   async function saveThread(value:ConversationMessage[],id=threadId.current){
     if(!account?.authenticated||!account.settings.historyEnabled||temporary||deviceOnly||skipPersistence.current||!value.some(m=>m.role==='user'))return;
-    const clean=savedConversation(value).map(m=>({drafts:m.drafts,projectId:m.projectId,branch:m.branch,id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
+    const clean=savedConversation(value).map(m=>({searchBudget:m.searchBudget,drafts:m.drafts,projectId:m.projectId,branch:m.branch,id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
     checkConversationPayload(clean);
     await accountRequest('/conversations/'+id,'PUT',{messages:clean});
     const list=await allConversations();setThreads(list.conversations);setStorageError('');
@@ -343,7 +344,7 @@ export default function ArchindusClient() {
   };
   const patch = (id: string, value: Partial<ConversationMessage>) => setMessages(current => current.map(m => m.id === id ? { ...m, ...value } : m));
 
-  const executePrompt = async (text: string, replaceId?: string, compareAgent?:AgentId) => {
+  const executePrompt = async (text: string, replaceId?: string, compareAgent?:AgentId, searchBudget?:number) => {
     const objective = text.trim();
     if (!objective || controller.current || uploading) return;
     skipPersistence.current=false;
@@ -374,7 +375,7 @@ export default function ArchindusClient() {
     let firstTextMs:number|undefined, usedImagePermission=false;
     const record=(engine:string):RunRecord=>({engine,firstTextMs,elapsedMs:performance.now()-started,attempts:[...attempts]});
     const beginAttempt=(engine:string)=>{attempts.push({engine,state:"unavailable"});firstTextMs=undefined;patch(id,{model:undefined});};
-    const pending: ConversationMessage = { id, role: "assistant", agentId: selected, content: "", status: "generating", sourceText: objective, selectedAgentId: selected,personalityId,personalityName:personality?.name };
+    const pending: ConversationMessage = { searchBudget:searchBudget??original?.searchBudget,id, role: "assistant", agentId: selected, content: "", status: "generating", sourceText: objective, selectedAgentId: selected,personalityId,personalityName:personality?.name };
     // Retire replaced media only after the next render has stopped displaying it.
     if (original?.imageUrl || original?.media?.length) {
       const obsolete = new Set([...(original.imageUrl ? [original.imageUrl] : []), ...(original.media ?? []).map(m => m.url)]);
@@ -399,6 +400,7 @@ export default function ArchindusClient() {
       let verifiedRouteReason:string|undefined;
       hostedRuntime.current.beginUserRequest();
       hostedRuntime.current.temporary=temporary;
+      hostedRuntime.current.searchBudget=pending.searchBudget;
       hostedRuntime.current.referenceOnly=attached.length>0;
       hostedRuntime.current.personalityId=personalityId;
       hostedRuntime.current.onSearchSuggestions=searchSuggestions=>{if(!abort.signal.aborted&&controller.current===abort)patch(id,{searchSuggestions})};
@@ -553,7 +555,7 @@ export default function ArchindusClient() {
     try { await navigator.clipboard.writeText(finalAnswer(message.content)); setCopied(message.id); }
     catch { setRuntimeError("Copy was unavailable. Use a download button to keep the response."); }
   };
-  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if(research&&!deviceOnly&&!files.length){setResearch(false);setWebSearch(false);void executePrompt("/search Prepare a cited research brief. Question: "+input+"\nApproved plan: "+plan)}else if(webSearch&&!deviceOnly&&!files.length){setWebSearch(false);void executePrompt('/search '+input)}else void executePrompt(input); };
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if(research&&!deviceOnly&&!files.length){setResearch(false);setWebSearch(false);void executePrompt("/search Prepare a cited research brief. Question: "+input+"\nApproved plan: "+plan,undefined,undefined,budget)}else if(webSearch&&!deviceOnly&&!files.length){setWebSearch(false);void executePrompt('/search '+input)}else void executePrompt(input); };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
   };
@@ -739,7 +741,8 @@ export default function ArchindusClient() {
         <button type="button" disabled={!hydrated||isGenerating} onClick={()=>{setInput("Write a Python function to deduplicate a stream of records by ID. Include a small test.");inputRef.current?.focus();}}><Terminal size={15}/>Write code</button>
       </div>:null}
       {preparingBrowser?<p className="oracle-notice" role="status">{progressText}</p>:null}
-      {research&&!deviceOnly&&!files.length&&<label className="project-choice">Review research plan<textarea value={plan} maxLength={1000} onChange={e=>setPlan(e.target.value)}/><small>Send your question to run this plan using one web search request.</small></label>}
+      {research&&!deviceOnly&&!files.length&&<label className="project-choice">Review research plan<textarea value={plan} maxLength={1000} onChange={e=>setPlan(e.target.value)}/><small>Send your question to run this plan.</small></label>}
+      {research&&!deviceOnly&&!files.length&&<label className="project-choice">Maximum search reservation<select value={budget} onChange={e=>setBudget(Number(e.target.value))}><option value={50000}>$0.05</option><option value={250000}>$0.25</option><option value={300000}>$0.30 including fallback</option></select></label>}
       <form className="oracle-composer" onSubmit={submit}>
         <button type="button" className="oracle-icon oracle-attach" aria-label="Attach files" title="Attach PDF, DOCX, TXT, Markdown, CSV or JSON (up to 3 files, 5 MB each)" disabled={isGenerating || uploading} onClick={() => fileInputRef.current?.click()}><Paperclip size={20} /></button>
         <input ref={fileInputRef} type="file" aria-label="Upload reference documents" accept=".pdf,.docx,.txt,.md,.csv,.json" multiple hidden onChange={event => void upload(event)} />

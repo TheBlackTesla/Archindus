@@ -9,6 +9,7 @@ import { readEvents } from "./stream";
 
 export class HostedRefusal extends Error { name = "HostedRefusal"; }
 export class HostedRuntime {
+  searchBudget?:number;
   temporary = false;
   referenceOnly = false;
   personalityId?:string;
@@ -30,7 +31,7 @@ export class HostedRuntime {
       const response = await this.transport("/api/archindus/hosted", {
         method: "POST", headers: { "Content-Type": "application/json" },
         signal: requestSignal,
-        body: JSON.stringify({ requestId: requestId(), action, stream: action === "generate", temporary:this.temporary,referenceOnly:this.referenceOnly,...(this.personalityId?{personalityId:this.personalityId}:{}), selectedAgentId: selected, objective, history: transportHistory(history), ...(plan ? { plan: { primaryId: plan.primaryId, task: plan.task } } : {}) }),
+        body: JSON.stringify({ requestId: requestId(), action, stream: action === "generate", temporary:this.temporary,searchBudget:this.searchBudget,referenceOnly:this.referenceOnly,...(this.personalityId?{personalityId:this.personalityId}:{}), selectedAgentId: selected, objective, history: transportHistory(history), ...(plan ? { plan: { primaryId: plan.primaryId, task: plan.task } } : {}) }),
       });
       const routeReason=response.headers.get('X-Archindus-Route-Reason');
       if(routeReason&&response.ok)this.onRoute?.(routeReason);

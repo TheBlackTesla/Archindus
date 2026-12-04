@@ -22,6 +22,8 @@ function decode(name:string,data:string){
 }
 export default function Workspace(){
   const {account}=useAccount(), [local,setLocal]=useState(true), [title,setTitle]=useState('Untitled project'),[docs,setDocs]=useState<DocumentFile[]>([]),[question,setQuestion]=useState(''),[briefs,setBriefs]=useState<Brief[]>([]),[index,setIndex]=useState(0),[selected,setSelected]=useState<Passage>(),[projects,setProjects]=useState<ProjectItem[]>([]),[revision,setRevision]=useState<string|null>(null),[id,setId]=useState(''),[busy,setBusy]=useState(''),[notice,setNotice]=useState(''),[dirty,setDirty]=useState(false);
+  const [excluded,setExcluded]=useState<string[]>([]);
+  const included=docs.filter(d=>!excluded.includes(d.attachment.id));
   const [instructions,setInstructions]=useState(""),[preferredAgent,setPreferredAgent]=useState<AgentId>("architect");
   const [scanId,setScanId]=useState(''), [dragging,setDragging]=useState(false);
   const urls=useRef(new Set<string>()),working=useRef(false),viewer=useRef<HTMLDivElement>(null),live=useRef(true);
@@ -57,11 +59,11 @@ export default function Workspace(){
     return loaded;
   }
   function replace(next:DocumentFile[]){
-    docs.forEach(release);setDocs(next);setSelected(undefined);setScanId('');
+    setExcluded([]);docs.forEach(release);setDocs(next);setSelected(undefined);setScanId('');
   }
   function updateEvidence(next:DocumentFile[]){
     setDocs(next);setSelected(undefined);setDirty(true);
-    setBriefs(current=>current.map(b=>buildBrief(b.question,next.map(d=>d.attachment))));
+    setBriefs(current=>current.map(b=>({...buildBrief(b.question,next.filter(d=>!b.selectedFileIds||b.selectedFileIds.includes(d.attachment.id)).map(d=>d.attachment)),selectedFileIds:b.selectedFileIds})));
   }
   function applyReview(page:number,text:string){
     if(!scan)return false;
@@ -112,7 +114,8 @@ export default function Workspace(){
     setInstructions(data.instructions??'');setPreferredAgent(data.preferredAgent??'architect');replace(loaded);setTitle(data.title);setRevision(data.revision);setId(project.id);setBriefs(data.briefs);setIndex(Math.max(0,data.briefs.length-1));setQuestion(data.briefs.at(-1)?.question??'');setDirty(false);
   }
   function ask(){
-    const next=buildBrief(question.trim(),docs.map(d=>d.attachment));const items=[...briefs,next].slice(-12);
+    if(!included.length)return;
+    const next={...buildBrief(question.trim(),included.map(d=>d.attachment)),selectedFileIds:included.map(d=>d.attachment.id)};const items=[...briefs,next].slice(-12);
     setBriefs(items);setIndex(items.length-1);setSelected(undefined);setDirty(true);
   }
   async function review(){
@@ -132,7 +135,7 @@ export default function Workspace(){
     <h3>Sources</h3>{docs.length?<ul className="work-sources">{docs.map(d=>{
       const pages=documentPages(d.attachment).filter(p=>p.eligible);
       const pending=pages.filter(p=>!p.reviewed).length;
-      return <li key={d.attachment.id}><span>{d.file.name}</span>{pages.length>0&&<>
+      return <li key={d.attachment.id}><label><input type="checkbox" checked={!excluded.includes(d.attachment.id)} onChange={e=>setExcluded(current=>e.target.checked?current.filter(id=>id!==d.attachment.id):[...current,d.attachment.id])}/>Use {d.file.name} in next brief</label>{pages.length>0&&<>
         <small>{pending?pending+' scanned page'+(pending===1?'':'s')+' to check':'Scanned pages reviewed'}</small>
         <button disabled={controlsDisabled} onClick={()=>setScanId(d.attachment.id)}>Review scans in {d.file.name}</button>
       </>}</li>;
@@ -151,7 +154,7 @@ export default function Workspace(){
     {canSave&&projects.length>0?<><h3>Saved projects</h3>{projects.map(p=><button className="work-saved" key={p.id} disabled={controlsDisabled} onClick={()=>void run('Opening project',()=>open(p))}>{p.title}</button>)}</>:null}
     {canSave&&revision?<button disabled={controlsDisabled} onClick={()=>void run('Deleting project',async()=>{if(!window.confirm('Delete this saved project and its original files?'))return;await accountRequest('/projects/'+id,'DELETE',{});setRevision(null);setId(requestId());setNotice('Deleted the saved copy.');await refreshList()})}>Delete saved project</button>:null}</aside>
     <section>{scan&&<ScanReview key={scan.attachment.id} file={scan.file} url={scan.url} attachment={scan.attachment}
-      onApply={applyReview} onClose={()=>setScanId('')} disabled={controlsDisabled}/>}<form onSubmit={e=>{e.preventDefault();ask()}}><label htmlFor="project-question">Question for your documents</label><textarea id="project-question" maxLength={2000} rows={2} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Which proposal has the shorter delivery window?"/><button className="work-primary" disabled={controlsDisabled||!docs.length||!question.trim()}>Build cited brief</button></form>
+      onApply={applyReview} onClose={()=>setScanId('')} disabled={controlsDisabled}/>}<form onSubmit={e=>{e.preventDefault();ask()}}><label htmlFor="project-question">Question for your documents</label><textarea id="project-question" maxLength={2000} rows={2} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Which proposal has the shorter delivery window?"/><button className="work-primary" disabled={controlsDisabled||!included.length||!question.trim()}>Build cited brief</button></form>
     <p role="status">{busy||notice}</p>{brief&&<article><div className="work-brief-head"><h2>Decision brief</h2><button disabled={controlsDisabled} onClick={()=>downloadText(briefMarkdown(brief),'archindus-decision-brief.md')}>Download brief</button></div>
     {briefs.length>1?<label>Saved questions<select value={index} onChange={e=>{setIndex(Number(e.target.value));setSelected(undefined)}}>{briefs.map((b,i)=><option key={i} value={i}>{b.question}</option>)}</select></label>:null}
     <p>{brief.question}</p><p className="work-result">{brief.summary}</p><h3>DataDoc · evidence</h3>

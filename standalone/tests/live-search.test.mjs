@@ -40,6 +40,12 @@ test('Gemini quota exhaustion falls back to one bounded OpenAI web search with c
  calls.length=0;await app.liveSearchWithFallback(request(),'Latest Microsoft news',[],{...deps,id:crypto.randomUUID()});assert.equal(calls.length,1);assert.match(calls[0],/api.openai.com/);
  await db.prepare('DELETE FROM inference_provider_state').run();calls.length=0;
  const refused=await (await app.liveSearchWithFallback(request(),'Latest news',[],{...deps,id:crypto.randomUUID(),send:async url=>{calls.push(url);return Response.json({candidates:[{finishReason:'SAFETY'}]})}})).json();assert.match(refused.model,/verification unavailable/);assert.equal(calls.length,1);
+ calls.length=0;
+ await app.liveSearchWithFallback(request(),'Latest news',[],{...deps,id:crypto.randomUUID(),searchBudget:50000});
+ assert.equal(calls.length,1);assert.match(calls[0],/api.openai.com/);
+ calls.length=0;
+ await app.liveSearchWithFallback(request(),'Latest news',[],{...deps,id:crypto.randomUUID(),searchBudget:250000});
+ assert.equal(calls.length,1);assert.match(calls[0],/googleapis/);
  const noSearch=response();noSearch.output=noSearch.output.filter(i=>i.type!=='web_search_call');assert.throws(()=>app.openAISearchResult(noSearch,Date.now()));
  }finally{db.close();await rm(dir,{recursive:true,force:true})}
 });

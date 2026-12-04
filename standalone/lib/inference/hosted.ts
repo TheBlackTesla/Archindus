@@ -33,6 +33,7 @@ const schema = z.object({
   referenceOnly:z.boolean().optional(),
   personalityId:z.string().uuid().optional(),
   selectedAgentId: z.string().max(30),
+  searchBudget:z.union([z.literal(50000),z.literal(250000),z.literal(300000)]).optional(),
   objective: z.string().trim().min(1).max(16_000),
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(16_000), agentId: z.string().max(30).optional(), status: z.string().max(30).optional(), objective: z.string().max(3500).optional() })).max(40).default([]),
   plan: z.object({ primaryId: z.string().max(30), task: z.enum(["chat", "code", "document", "analysis", "image", "video"]) }).optional(),
@@ -68,7 +69,7 @@ export async function handleHosted(request: Request, deps: HostedDependencies) {
   if (!AGENTS.some(a => a.id === input.selectedAgentId) || (input.plan && !AGENTS.some(a => a.id === input.plan!.primaryId))) return json({ error: "Unknown agent." }, 400);
   if (input.action === "image" && input.objective.length > 2400) return json({ error: "Use an image description under 2,400 characters." }, 400);
   if(!input.referenceOnly&&input.action==='generate'&&currentPresidentQuestion(input.objective)){const official=await currentOfficial(deps.fetch??fetch);const result=await official.clone().json();if(!result.model.includes('unavailable'))return official;}
-  if(!input.referenceOnly&&input.action==='generate'&&needsLiveSearch(input.objective,input.history))return liveSearchWithFallback(request,input.objective,input.history,{key:deps.providers?.find(p=>p.id==='gemini')?.key,openAIKey:deps.key,accountingSecret:deps.routerSecret??deps.key,db:deps.db,limits:deps.limits,send:deps.fetch??fetch,now:(deps.now??Date.now)(),id:input.requestId});
+  if(!input.referenceOnly&&input.action==='generate'&&needsLiveSearch(input.objective,input.history))return liveSearchWithFallback(request,input.objective,input.history,{searchBudget:input.searchBudget,key:deps.providers?.find(p=>p.id==='gemini')?.key,openAIKey:deps.key,accountingSecret:deps.routerSecret??deps.key,db:deps.db,limits:deps.limits,send:deps.fetch??fetch,now:(deps.now??Date.now)(),id:input.requestId});
   let plan = fallbackPlan(input.objective, input.selectedAgentId as AgentId, input.history);
   if (input.plan) plan = parsePlan(JSON.stringify({ agentId: input.plan.primaryId, task: input.plan.task }), plan);
   if(personal.capability)plan={...plan,primaryId:personal.capability};
