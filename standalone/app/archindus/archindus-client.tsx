@@ -58,6 +58,17 @@ function savedConversation(messages: ConversationMessage[]) {
   }));
 }
 
+async function allConversations(){
+  const items=new Map<string,Thread>();
+  let path='/conversations';
+  while(path){
+    const page=await accountRequest(path);
+    for(const thread of page.conversations)items.set(thread.id,thread);
+    path=page.next?'/conversations?'+new URLSearchParams({before:String(page.next.before),afterId:page.next.afterId}):'';
+  }
+  return {conversations:[...items.values()]};
+}
+
 export default function ArchindusClient() {
   const accountState=useAccount(), account=accountState.account;
   const [threads,setThreads]=useState<Thread[]>([]),[temporary,setTemporary]=useState(false);
@@ -74,6 +85,9 @@ export default function ArchindusClient() {
   const [deviceOnly, setDeviceOnly] = useState(false);
   const canSync=Boolean(account?.authenticated && account.settings.historyEnabled && !temporary && !deviceOnly);
   const [projects,setProjects]=useState<{id:string;title:string}[]>([]);
+  const [scope,setScope]=useState("all");
+  const [research,setResearch]=useState(false),[plan,setPlan]=useState("Find primary sources, compare the evidence, and identify unresolved questions.");
+  const [comparison,setComparison]=useState<{thread:string;message:ConversationMessage}>();
   const [webSearch,setWebSearch]=useState(false);
   const projectId=canSync?messages[0]?.projectId:undefined;
   useEffect(()=>{
@@ -186,7 +200,7 @@ export default function ArchindusClient() {
         if (["auto", "small", "balanced", "quality", "cpu", "smol"].includes(savedPreference ?? "")) setPreference(savedPreference as ModelPreference);
         let saved:string|null=null;
         if(account?.authenticated&&!localOnly&&account.settings.historyEnabled){
-          const data=await accountRequest('/conversations');if(!alive)return;setThreads(data.conversations);
+          const data=await allConversations();if(!alive)return;setThreads(data.conversations);
           if(data.conversations[0]){const thread=await accountRequest('/conversations/'+data.conversations[0].id);if(!alive)return;threadId.current=thread.id;saved=JSON.stringify(thread.messages);}
         }else if(!account?.authenticated||localOnly)saved=localStorage.getItem(storageKey);
         if (saved) {
@@ -275,7 +289,7 @@ export default function ArchindusClient() {
     const clean=savedConversation(value).map(m=>({drafts:m.drafts,projectId:m.projectId,branch:m.branch,id:m.id,role:m.role,content:m.content,status:m.status,completedAt:m.completedAt,sourceText:m.sourceText,agentId:m.agentId,selectedAgentId:m.selectedAgentId,personalityId:m.personalityId,personalityName:m.personalityName,model:m.model,task:m.task,objective:m.objective,receipt:m.receipt,routeReason:m.routeReason,searchSuggestions:m.searchSuggestions}));
     checkConversationPayload(clean);
     await accountRequest('/conversations/'+id,'PUT',{messages:clean});
-    const list=await accountRequest('/conversations');setThreads(list.conversations);setStorageError('');
+    const list=await allConversations();setThreads(list.conversations);setStorageError('');
   }
   function selectedRoute(value:ConversationMessage[]){
     const branch=value[0]?.branch;
@@ -286,12 +300,13 @@ export default function ArchindusClient() {
     const index=value.findIndex(m=>m.id===id);
     return index<0?null:value.slice(index).find(m=>m.role==="assistant" && m.id!=="welcome")?.id??null;
   }
-  async function branchHere(messageId:string,target:string){
+  async function branchHere(messageId:string,target:string,compare=false){
     if(!canSync || navigating || !target)return;
     const personality=account?.personalities?.find(p=>p.id===target);
     const agent=AGENTS.find(a=>a.id===(personality?.capability??target));
     const index=messages.findIndex(m=>m.id===messageId);
     if(!agent || index<0)return;
+    if(compare && (files.length || messages[index].hadImage)){setFileError("Clear pending attachments and select a text answer to compare.");return}
     const branch={parentId:threadId.current,messageId,agentId:agent.id,personalityId:personality?.id,name:personality?.name??agent.name};
     const prefix=messages.slice(0,index+1);
     prefix[0]={...prefix[0],branch};
@@ -302,6 +317,11 @@ export default function ArchindusClient() {
       await saveThread(prefix,id);
       threadId.current=id;latestMessages.current=prefix;setMessages(prefix);setActiveMessageId(messageId);
       setSelectedAgentId(agent.id);setSelectedPersonalityId(personality?.id);setFiles([]);setInput("");setQuery("");setWebSearch(false);voice.stop();inputRef.current?.focus();
+      if(compare){
+        setComparison({thread:id,message:messages[index]});
+        setNavigating(false);
+        await executePrompt(messages[index].sourceText??prefix[index-1]?.content??"",messageId,agent.id);
+      }
     }catch(e){setStorageError(e instanceof Error?e.message:"Could not save the branch.")}
     finally{setNavigating(false)}
   }
@@ -323,7 +343,7 @@ export default function ArchindusClient() {
   };
   const patch = (id: string, value: Partial<ConversationMessage>) => setMessages(current => current.map(m => m.id === id ? { ...m, ...value } : m));
 
-  const executePrompt = async (text: string, replaceId?: string) => {
+  const executePrompt = async (text: string, replaceId?: string, compareAgent?:AgentId) => {
     const objective = text.trim();
     if (!objective || controller.current || uploading) return;
     skipPersistence.current=false;
@@ -343,10 +363,10 @@ export default function ArchindusClient() {
       return;
     }
     const attached = files.length ? files : referencedFiles.flatMap(file => filesById.current.get(file.id) ?? []);
-    const personalityId=original?original.personalityId:selectedPersonalityId;
+    const personalityId=compareAgent?undefined:original?original.personalityId:selectedPersonalityId;
     const personality=account?.personalities?.find(p=>p.id===personalityId);
     if(personalityId&&!personality){setFileError('This personality is unavailable. Choose another personality in the brain.');return;}
-    const selected = personality?.capability??original?.selectedAgentId ?? selectedAgentId;
+    const selected = compareAgent??personality?.capability??original?.selectedAgentId ?? selectedAgentId;
     const modelPolicy=personality&&personality.modelPolicy!=='inherit'?personality.modelPolicy:account?.settings.modelPolicy;
     const id = replaceId ?? requestId();
     const abort = new AbortController(); controller.current = abort;
@@ -533,7 +553,7 @@ export default function ArchindusClient() {
     try { await navigator.clipboard.writeText(finalAnswer(message.content)); setCopied(message.id); }
     catch { setRuntimeError("Copy was unavailable. Use a download button to keep the response."); }
   };
-  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if(webSearch&&!deviceOnly&&!files.length){setWebSearch(false);void executePrompt('/search '+input)}else void executePrompt(input); };
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); if(research&&!deviceOnly&&!files.length){setResearch(false);setWebSearch(false);void executePrompt("/search Prepare a cited research brief. Question: "+input+"\nApproved plan: "+plan)}else if(webSearch&&!deviceOnly&&!files.length){setWebSearch(false);void executePrompt('/search '+input)}else void executePrompt(input); };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
   };
@@ -591,6 +611,7 @@ export default function ArchindusClient() {
       {canSync && (projects.length>0||projectId) && <label className="project-choice">Conversation project<select disabled={isGenerating||uploading} value={projectId??""} onChange={e=>void chooseProject(e.target.value)}>
         <option value="">No project</option>{projectId&&!projects.some(p=>p.id===projectId)&&<option value={projectId}>Unavailable project</option>}{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}
       </select></label>}
+      {canSync&&<label className="project-choice">Show conversations<select value={scope} onChange={e=>setScope(e.target.value)}><option value="all">All conversations</option>{projectId&&<option value="project">Current project</option>}</select></label>}
       <input className="oracle-chat-search" type="search" aria-label="Search conversations" placeholder="Search conversations" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>
       <nav className="oracle-conversation-scroll" aria-label="Saved and current conversations">
         {term ? <div className="oracle-history-list" aria-label="Search results">
@@ -601,14 +622,14 @@ export default function ArchindusClient() {
           <p role="status">{canSync && search.key!==searchKey?"Searching saved conversations…":canSync && search.error?"Saved conversation search is unavailable.":hits.length?"":"No matching conversations."}</p>
         </div> : <>
         {account?.authenticated && account.settings.historyEnabled && !deviceOnly && threads.length > 0 &&
-          <div className="account-thread-list">{threads.filter(thread=>!projectId||thread.projectId===projectId).map(thread => <div key={thread.id}>
+          <div className="account-thread-list">{threads.filter(thread=>scope==="all"||!projectId||thread.projectId===projectId).map(thread => <div key={thread.id}>
             <button type="button" disabled={isGenerating || uploading} title={thread.title}
               aria-current={thread.id === threadId.current && !temporary ? "true" : undefined}
               onClick={() => void openThread(thread.id)}>{thread.title}</button>
             <button type="button" aria-label={'Delete conversation: '+thread.title} disabled={isGenerating || uploading} onClick={() => {
               void accountRequest('/conversations/'+thread.id,'DELETE',{}).then(async()=>{
                 if(thread.id===threadId.current){skipPersistence.current=true;resetConversation()}
-                const list=await accountRequest('/conversations');setThreads(list.conversations);
+                const list=await allConversations();setThreads(list.conversations);
               }).catch(()=>setStorageError('Could not delete this conversation.'));
             }}>×</button>
           </div>)}</div>}
@@ -683,6 +704,7 @@ export default function ArchindusClient() {
           {activeMessage.media?.length ? <MediaGallery items={activeMessage.media} /> : activeMessage.imageUrl ? <MediaGallery items={[{ id: activeMessage.id, url: activeMessage.imageUrl, kind: "image", name: "ounumi-image.png", prompt: activeMessage.objective ?? activePrompt }]} /> : activeMessage.hadImage ? <p className="oracle-notice">This media belonged to an earlier session. Use your saved file or regenerate it.</p> : null}
           {canSync && messages[0]?.branch && <button type="button" className="oracle-parent" disabled={isGenerating||uploading} onClick={()=>void openThread(messages[0].branch!.parentId,messages[0].branch!.messageId)}>Open parent conversation · {messages[0].branch!.name} branch</button>}
           <div className="oracle-answer-actions">
+            {canSync&&activeMessage.status==="complete"&&!activeMessage.hadImage&&<select aria-label="Compare answers" value="" disabled={isGenerating||uploading} onChange={e=>void branchHere(activeMessage.id,e.target.value,true)}><option value="">Compare with…</option>{AGENTS.filter(a=>a.id!==activeMessage.agentId).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>}
             {canSync && <select aria-label="Branch with another agent" value="" disabled={isGenerating||uploading} onChange={e=>void branchHere(activeMessage.id,e.target.value)}>
               <option value="">Branch with another agent…</option>
               {AGENTS.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
@@ -692,6 +714,7 @@ export default function ArchindusClient() {
             {activeIndex === answers.length - 1 ? <button type="button" disabled={isGenerating || uploading} onClick={() => void executePrompt(activeMessage.sourceText ?? "", activeMessage.id)}><RotateCcw size={15} />{activeMessage.status === "error" || activeMessage.status === "stopped" ? "Retry" : "Regenerate"}</button> : null}
             {activeMessage.status === "complete" && !activeMessage.hadImage ? <details className="oracle-save"><summary>Save response</summary><ArtifactCards text={activeMessage.content} /></details> : null}
           </div>
+          {comparison?.thread===threadId.current && comparison?.message.id===activeMessage.id && <section><h3>Original answer · {comparison.message.model??"Model unavailable"}</h3><RichResponse content={comparison.message.content}/><p>Comparison answer · {activeMessage.model??"Model unavailable"}</p>{comparison.message.model && comparison.message.model===activeMessage.model && <p>Both agents used the same model.</p>}<button onClick={()=>setComparison(undefined)}>Continue with comparison answer</button></section>}
           {activeMessage.status==="complete" && !activeMessage.hadImage && <ResponseEditor key={activeMessage.id} text={finalAnswer(activeMessage.content)} drafts={activeMessage.drafts} save={drafts=>patch(activeMessage.id,{drafts})} agent={selectedAgentId} personalityId={selectedPersonalityId} online={!deviceOnly}/>}
           {activeMessage.searchSuggestions?<iframe title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" style={{width:'100%',height:150,border:0}} srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src https: data:; font-src https:;">'+activeMessage.searchSuggestions}/>:null}
           {account?.authenticated&&account.settings.historyEnabled&&!temporary&&!deviceOnly&&activeMessage.status==="complete"&&activeMessage.model?<ResponseFeedback key={activeMessage.id} conversationId={threadId.current} messageId={activeMessage.id} save={()=>saveThread(latestMessages.current)}/>:null}
@@ -716,6 +739,7 @@ export default function ArchindusClient() {
         <button type="button" disabled={!hydrated||isGenerating} onClick={()=>{setInput("Write a Python function to deduplicate a stream of records by ID. Include a small test.");inputRef.current?.focus();}}><Terminal size={15}/>Write code</button>
       </div>:null}
       {preparingBrowser?<p className="oracle-notice" role="status">{progressText}</p>:null}
+      {research&&!deviceOnly&&!files.length&&<label className="project-choice">Review research plan<textarea value={plan} maxLength={1000} onChange={e=>setPlan(e.target.value)}/><small>Send your question to run this plan using one web search request.</small></label>}
       <form className="oracle-composer" onSubmit={submit}>
         <button type="button" className="oracle-icon oracle-attach" aria-label="Attach files" title="Attach PDF, DOCX, TXT, Markdown, CSV or JSON (up to 3 files, 5 MB each)" disabled={isGenerating || uploading} onClick={() => fileInputRef.current?.click()}><Paperclip size={20} /></button>
         <input ref={fileInputRef} type="file" aria-label="Upload reference documents" accept=".pdf,.docx,.txt,.md,.csv,.json" multiple hidden onChange={event => void upload(event)} />
@@ -724,7 +748,7 @@ export default function ArchindusClient() {
         <button type="button" className={`oracle-voice ${voice.enabled ? "active" : ""}`} aria-label={`Turn voice ${voice.enabled ? "off" : "on"}`} aria-pressed={voice.enabled} disabled={!voice.supported} title={voice.supported ? (deviceOnly?"Read using a local device voice":voice.remoteConfigured?"Read with Archindus’s ElevenLabs voice":"Read using a browser voice · ElevenLabs setup pending") : "Voice is unavailable in this browser"} onClick={() => voice.toggle(!voice.enabled)}>{voice.enabled ? <Waves size={18} /> : <VolumeX size={18} />}<span>Voice {voice.preparing?"preparing":voice.enabled ? "on" : "off"}</span></button>
         {isGenerating ? <button type="button" className="oracle-send oracle-stop" aria-label="Stop generation" onClick={stop}><Square size={16} fill="currentColor" /></button> : <button type="submit" className="oracle-send" aria-label="Send message" disabled={!input.trim() || uploading || !hydrated}><ArrowUp size={22} strokeWidth={1.7} /></button>}
       </form>
-      <div className="oracle-composer-meta"><button type="button" onClick={() => setSettingsOpen(true)} id="oracle-processing-note">{temporary?'Temporary · no history or memory':deviceOnly ? "On device only" : "Automatic"}<span className="oracle-meta-separator">·</span>{mayFetchImage && deviceOnly ? "Image download enabled" : "Archindus"}{selectedPersonalityId?" / "+(account?.personalities?.find(p=>p.id===selectedPersonalityId)?.name??"Unavailable personality"):selectedAgentId!=="architect"?" / "+selectedAgent.name:""}</button><button type="button" disabled={!hydrated||isGenerating||deviceOnly||files.length>0} aria-pressed={webSearch&&!deviceOnly&&!files.length} onClick={()=>setWebSearch(!webSearch)} title="Search online sources for the next message">Search the web{webSearch&&!deviceOnly&&!files.length?" · On":""}</button></div>
+      <div className="oracle-composer-meta"><button type="button" onClick={() => setSettingsOpen(true)} id="oracle-processing-note">{temporary?'Temporary · no history or memory':deviceOnly ? "On device only" : "Automatic"}<span className="oracle-meta-separator">·</span>{mayFetchImage && deviceOnly ? "Image download enabled" : "Archindus"}{selectedPersonalityId?" / "+(account?.personalities?.find(p=>p.id===selectedPersonalityId)?.name??"Unavailable personality"):selectedAgentId!=="architect"?" / "+selectedAgent.name:""}</button><button type="button" disabled={!hydrated||isGenerating||deviceOnly||files.length>0} aria-pressed={webSearch&&!deviceOnly&&!files.length} onClick={()=>setWebSearch(!webSearch)} title="Search online sources for the next message">Search the web{webSearch&&!deviceOnly&&!files.length?" · On":""}</button><button type="button" disabled={deviceOnly||isGenerating||files.length>0} aria-pressed={research} onClick={()=>setResearch(!research)}>Research brief</button></div>
     </div>
   </main></div>;
 }

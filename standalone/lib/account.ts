@@ -132,7 +132,12 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
    const id=path[1]?uuid.parse(path[1]):undefined;
    if(request.method==='GET'){
     if(id){const row=await db.prepare('SELECT id,title,messages,updated_at AS updatedAt FROM account_conversations WHERE user_id=? AND id=?').bind(user.id,id).first<{id:string;title:string;messages:string;updatedAt:number}>();return row?json({...row,messages:JSON.parse(row.messages)}):json({error:'Conversation not found.'},404)}
-    const list=await db.prepare("SELECT id,title,json_extract(messages,'$[0].projectId') AS projectId,updated_at AS updatedAt FROM account_conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").bind(user.id).all();return json({conversations:list.results});
+    const params=new URL(request.url).searchParams;
+    const before=Number(params.get('before')??Number.MAX_SAFE_INTEGER),afterId=params.get('afterId')??'';
+    if(!Number.isSafeInteger(before)||before<0)return json({error:'Invalid history cursor.'},400);
+    const list=await db.prepare("SELECT id,title,json_extract(messages,'$[0].projectId') AS projectId,updated_at AS updatedAt FROM account_conversations WHERE user_id=? AND (updated_at<? OR (updated_at=? AND id>?)) ORDER BY updated_at DESC,id ASC LIMIT 51").bind(user.id,before,before,afterId).all<{id:string;updatedAt:number}>();
+    const conversations=list.results.slice(0,50),last=conversations.at(-1);
+    return json({conversations,next:list.results.length>50&&last?{before:last.updatedAt,afterId:last.id}:null});
    }
    if(request.method==='PUT'&&id){
     const value=z.object({messages:z.array(messageSchema).min(1).max(MAX_CONVERSATION_MESSAGES)}).strict().parse(await boundedAccountJson(request,MAX_CONVERSATION_BYTES));
@@ -140,9 +145,8 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
     const title=((branch?'↳ '+branch.name+' · ':'')+(value.messages.find(m=>m.role==='user')?.content??'Conversation')).slice(0,100);
     const row=await db.prepare(`INSERT INTO account_conversations(id,user_id,title,messages,updated_at)
      SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM account_profiles WHERE user_id=? AND history_enabled=1 AND data_version=?)
-     AND ((SELECT COUNT(*) FROM account_conversations WHERE user_id=?)<100 OR EXISTS(SELECT 1 FROM account_conversations WHERE id=? AND user_id=?))
      ON CONFLICT(id) DO UPDATE SET title=excluded.title,messages=excluded.messages,updated_at=excluded.updated_at WHERE account_conversations.user_id=excluded.user_id RETURNING id`)
-     .bind(id,user.id,title,JSON.stringify(value.messages),Date.now(),user.id,profile.data_version,user.id,id,user.id).first();
+     .bind(id,user.id,title,JSON.stringify(value.messages),Date.now(),user.id,profile.data_version).first();
     return row?json({saved:true}):json({error:'History is disabled, full, or unavailable.'},409);
    }
    if(request.method==='DELETE'){

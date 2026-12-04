@@ -185,3 +185,11 @@ test('history search finds literal text in the owner’s saved messages and bran
  await call(owner,'/conversations/'+parent,'DELETE',{});
  assert.deepEqual(await search(owner,'Later turn'),[]);
 });
+
+test('history accepts 101 conversations and returns every id across cursor pages',async()=>{
+ const owner='paged-history';await call(owner);
+ for(let i=0;i<101;i++)assert.equal((await call(owner,'/conversations/'+crypto.randomUUID(),'PUT',{messages:[{id:'u',role:'user',content:String(i),status:'complete'}]})).status,200);
+ let path='/conversations';const ids=new Set();
+ while(path){const page=await(await call(owner,path)).json();for(const c of page.conversations)ids.add(c.id);path=page.next?'/conversations?'+new URLSearchParams(page.next):''}
+ assert.equal(ids.size,101);
+});
