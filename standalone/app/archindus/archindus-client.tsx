@@ -6,6 +6,7 @@ import {needsLiveSearch} from "./freshness";
 import {ResponseFeedback} from "./response-feedback";
 import {runModelLabel} from './run-record';
 import { requestId } from "./request-id";
+import { publicModelLabel, hideProviderProfiles } from "../../lib/inference/provider-privacy";
 import { isModelInventoryQuestion, modelInventoryAnswer } from "./model-inventory";
 
 import Link from "next/link";
@@ -54,6 +55,9 @@ const INITIAL_MESSAGE: ConversationMessage = { id: "welcome", role: "assistant",
 function savedConversation(messages: ConversationMessage[]) {
   return messages.map(m => ({
     ...m, imageUrl: undefined, media: undefined,
+    model: m.model ? publicModelLabel(m.model) : undefined,
+    receipt: m.receipt ? {...m.receipt,attempts:m.receipt.attempts.map(a=>({...a,model:publicModelLabel(a.model)}))} : undefined,
+    searchSuggestions: m.searchSuggestions&&hideProviderProfiles(m.searchSuggestions)===m.searchSuggestions?m.searchSuggestions:undefined,
     status: m.status === "generating" ? "stopped" : m.status,
     content: m.status === "generating" ? "This request was interrupted. Select Retry to continue." : m.role === "assistant" ? finalAnswer(m.content) : m.content,
   }));
@@ -210,7 +214,7 @@ export default function ArchindusClient() {
           if (Array.isArray(value)) {
             const valid = value.filter((m): m is ConversationMessage => m && typeof m.id === "string" && ["user", "assistant"].includes(m.role) && typeof m.content === "string")
               .map(m => ({ ...m, agentId: m.agentId ? canonicalAgentId(m.agentId) : undefined, selectedAgentId: m.selectedAgentId ? canonicalAgentId(m.selectedAgentId) : undefined, imageUrl: undefined, media: undefined, content: m.role === "assistant" ? finalAnswer(m.content) : m.content, status: m.status === "generating" ? "stopped" as const : m.status ?? "complete" as const }));
-            if (valid.length) { latestMessages.current = valid.slice(-MAX_CONVERSATION_MESSAGES); setMessages(latestMessages.current); const choice=selectedRoute(latestMessages.current);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId); }
+            if (valid.length) { latestMessages.current = savedConversation(valid.slice(-MAX_CONVERSATION_MESSAGES)); setMessages(latestMessages.current); const choice=selectedRoute(latestMessages.current);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId); }
           }
         }
       } catch { setStorageError("Conversation history could not be restored on this browser."); }
@@ -330,7 +334,7 @@ export default function ArchindusClient() {
   const openThread=async(id:string,matchId?:string|null)=>{
     if(navigating)return;
     setNavigating(true);
-    try{await saveThread(latestMessages.current);const data=await accountRequest('/conversations/'+id);stop();threadId.current=id;latestMessages.current=data.messages;setMessages(data.messages);const choice=selectedRoute(data.messages);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId);if(choice.missing)setFileError('This conversation’s personality was removed. Automatic routing is active.');setActiveMessageId(matchedAnswer(data.messages,matchId));setQuery('');setFiles([]);filesById.current.clear();setTemporary(false);closeMobileHistory();setGalleryOpen(false);}
+    try{await saveThread(latestMessages.current);const data=await accountRequest('/conversations/'+id);stop();threadId.current=id;latestMessages.current=savedConversation(data.messages);setMessages(latestMessages.current);const choice=selectedRoute(data.messages);setSelectedAgentId(choice.agentId);setSelectedPersonalityId(choice.personalityId);if(choice.missing)setFileError('This conversation’s personality was removed. Automatic routing is active.');setActiveMessageId(matchedAnswer(data.messages,matchId));setQuery('');setFiles([]);filesById.current.clear();setTemporary(false);closeMobileHistory();setGalleryOpen(false);}
     catch(e){setStorageError(e instanceof Error?e.message:'Conversation unavailable.')}finally{setNavigating(false)}
   };
 
@@ -500,7 +504,7 @@ export default function ArchindusClient() {
       const last=attempts.at(-1); if(last)last.state="completed";
       patch(id, { run:record(last?.engine??(result.model==="Archindus"?"Built-in reply":"Browser tool")), content: finalAnswer(result.text), completedAt:Date.now(), status: "complete", agentId: result.plan.primaryId, routeReason: verifiedRouteReason??result.plan.reason, model: result.model, imageUrl, media, hadImage: Boolean(imageUrl), objective: result.plan.objective, task: result.plan.task });
       setProgressText("Ready when you are"); setProgress(100);
-      voice.speak(result.text);
+      voice.speak(finalAnswer(result.text));
     } catch (error) {
       const stopped = abort.signal.aborted;
       const cause=error instanceof Error?error.message:"Please retry.";
@@ -729,15 +733,15 @@ export default function ArchindusClient() {
               {AGENTS.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
               {account?.personalities?.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
             </select>}<button type="button" aria-label="Copy response" onClick={() => void copy(activeMessage)}>{copied === activeMessage.id ? <Check size={15} /> : <Copy size={15} />}{copied === activeMessage.id ? "Copied" : "Copy"}</button>
-            {voice.enabled && activeMessage.status === "complete" ? <button type="button" onClick={() => (voice.speaking||voice.preparing) ? voice.stop() : voice.speak(activeMessage.content)}>{voice.speaking ? <Square size={14} /> : <Volume2 size={16} />}{voice.preparing?"Stop voice setup":voice.speaking ? "Stop voice" : "Listen"}</button> : null}
+            {voice.enabled && activeMessage.status === "complete" ? <button type="button" onClick={() => (voice.speaking||voice.preparing) ? voice.stop() : voice.speak(finalAnswer(activeMessage.content))}>{voice.speaking ? <Square size={14} /> : <Volume2 size={16} />}{voice.preparing?"Stop voice setup":voice.speaking ? "Stop voice" : "Listen"}</button> : null}
             {activeIndex === answers.length - 1 ? <button type="button" disabled={isGenerating || uploading} onClick={() => void executePrompt(activeMessage.sourceText ?? "", activeMessage.id)}><RotateCcw size={15} />{activeMessage.status === "error" || activeMessage.status === "stopped" ? "Retry" : "Regenerate"}</button> : null}
-            {activeMessage.status === "complete" && !activeMessage.hadImage ? <details className="oracle-save"><summary>Save response</summary><ArtifactCards text={activeMessage.content} /></details> : null}
+            {activeMessage.status === "complete" && !activeMessage.hadImage ? <details className="oracle-save"><summary>Save response</summary><ArtifactCards text={finalAnswer(activeMessage.content)} /></details> : null}
           </div>
           {comparison?.thread===threadId.current && comparison?.message.id===activeMessage.id && <section><h3>Original answer · {comparison.message.model??"Model unavailable"}</h3><RichResponse content={comparison.message.content}/><p>Comparison answer · {activeMessage.model??"Model unavailable"}</p>{comparison.message.model && comparison.message.model===activeMessage.model && <p>Both agents used the same model.</p>}<button onClick={()=>setComparison(undefined)}>Continue with comparison answer</button></section>}
           {activeMessage.status==="complete" && !activeMessage.hadImage && <ResponseEditor key={activeMessage.id} text={finalAnswer(activeMessage.content)} drafts={activeMessage.drafts} save={drafts=>patch(activeMessage.id,{drafts})} agent={selectedAgentId} personalityId={selectedPersonalityId} online={!deviceOnly}/>}
-          {activeMessage.searchSuggestions?<iframe title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" style={{width:'100%',height:150,border:0}} srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src https: data:; font-src https:;">'+activeMessage.searchSuggestions}/>:null}
+          {activeMessage.searchSuggestions&&hideProviderProfiles(activeMessage.searchSuggestions)===activeMessage.searchSuggestions?<iframe title="Google Search suggestions" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" style={{width:'100%',height:150,border:0}} srcDoc={'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src https: data:; font-src https:;">'+activeMessage.searchSuggestions}/>:null}
           {account?.authenticated&&account.settings.historyEnabled&&!temporary&&!deviceOnly&&activeMessage.status==="complete"&&activeMessage.model?<ResponseFeedback key={activeMessage.id} conversationId={threadId.current} messageId={activeMessage.id} save={()=>saveThread(latestMessages.current)}/>:null}
-          {activeMessage.status === "complete" && /```/.test(activeMessage.content) ? <div className="oracle-source-files"><ArtifactCards text={activeMessage.content} compact /></div> : null}
+          {activeMessage.status === "complete" && /```/.test(activeMessage.content) ? <div className="oracle-source-files"><ArtifactCards text={finalAnswer(activeMessage.content)} compact /></div> : null}
           {activeMessage.run||activeMessage.routeReason||activeMessage.model?<details className="oracle-receipt"><summary><Terminal size={15} aria-hidden="true"/><strong>Run details</strong><span>{activeMessage.run?runModelLabel(activeMessage.model)+" · "+duration(activeMessage.run.elapsedMs):runModelLabel(activeMessage.model)}</span></summary>
             <dl><dt>Task</dt><dd>{activeMessage.task?.replaceAll("_"," ") ?? "Conversation"}</dd>
             <dt>Model</dt><dd>{runModelLabel(activeMessage.model)}</dd>{activeMessage.receipt?.policyVersion?<><dt>Routing policy</dt><dd>{activeMessage.receipt.policyVersion}</dd><dt>Shadow comparison</dt><dd>{activeMessage.receipt.shadowPolicyVersion??"None"} · observation only</dd></>:null}

@@ -1,3 +1,4 @@
+import {hideProviderProfiles} from "../../lib/inference/provider-privacy";
 /** Only final answers may cross the worker/API boundary or enter saved history. */
 export function finalAnswer(raw: string): string {
   const normalized = raw.replace(/\\(?=<\/?think>)/gi, "")
@@ -8,9 +9,9 @@ export function finalAnswer(raw: string): string {
   const firstClose = normalized.search(/<\/(?:think|analysis|reasoning)>/i);
   const text = firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen)
     ? normalized.slice(normalized.indexOf(">", firstClose) + 1) : normalized;
-  return text.replace(/<(think|analysis|reasoning)>[\s\S]*?(?:<\/\1>|$)/gi, "")
+  return hideProviderProfiles(text.replace(/<(think|analysis|reasoning)>[\s\S]*?(?:<\/\1>|$)/gi, "")
     .replace(/<\/?(?:thi(?:n(?:k)?)?|analys(?:i(?:s)?)?|reason(?:i(?:n(?:g)?)?)?)\s*$/i, "")
-    .replace(/<\|(?:im_start|im_end|endoftext)\|>/g, "").trim();
+    .replace(/<\|(?:im_start|im_end|endoftext)\|>/g, "").trim());
 }
 
 export function isCapabilityDenial(text: string): boolean {

@@ -1,3 +1,4 @@
+import {safeModelName} from "../../../../lib/inference/provider-privacy";
 import {withEmailAuth} from '../../../../lib/email-auth';
 import {env} from 'cloudflare:workers';
 import {environmentForRequest} from '../../../../lib/inference/user-environment';
@@ -24,7 +25,8 @@ async function handle(request:Request) {
   }
   const hosted = { configured: hostedConfigured, available: hostedAvailable };
   const modelsUrl = qwenUrl("models");
-  const model = process.env.ARCHINDUS_QWEN_MODEL?.trim() || "Qwen/Qwen3.8-27B";
+  const modelId = process.env.ARCHINDUS_QWEN_MODEL?.trim() || "Qwen/Qwen3.8-27B";
+  const model = safeModelName({id:modelId,name:modelId},"Private server").name;
 
   if (!modelsUrl) {
     return Response.json(
