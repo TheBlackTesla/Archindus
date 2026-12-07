@@ -88,3 +88,9 @@ export const modelChecks=sqliteTable('model_checks',{
  target:text('target').notNull(),day:text('day').notNull(),checkedAt:integer('checked_at').notNull(),
  outcome:text('outcome').notNull(),actualModel:text('actual_model'),
 },table=>[primaryKey({columns:[table.target,table.day]})]);
+
+export const researchChecks=sqliteTable('research_checks',{
+ id:text('id').primaryKey(),scheduleId:text('schedule_id').notNull(),userId:text('user_id').notNull(),
+ question:text('question').notNull(),due:integer('due').notNull(),status:text('status').notNull(),
+ started:integer('started'),result:text('result'),
+},table=>[index('idx_research_due').on(table.status,table.due),index('idx_research_owner').on(table.userId,table.due)]);

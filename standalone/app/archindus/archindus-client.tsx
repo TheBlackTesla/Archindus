@@ -1,6 +1,7 @@
 "use client";
 import {MAX_CONVERSATION_MESSAGES,checkConversationPayload} from "./conversation-limits";
 import type {RoutingReceipt} from "./routing-receipt";
+import {AccountResearch} from "./account-research";
 import {ResearchMonitor} from "./research-monitor";
 import {ResponseEditor,type EditorDrafts} from "./response-editor";
 import {needsLiveSearch} from "./freshness";
@@ -557,7 +558,13 @@ export default function ArchindusClient() {
     for (const url of imageUrls.current) URL.revokeObjectURL(url); imageUrls.current.clear();
     try { localStorage.removeItem(storageKey); } catch { /* Browser storage can be disabled. */ }
   };
-  const clear=()=>{void saveThread(latestMessages.current).catch(()=>setStorageError('The previous conversation could not be synced.'));resetConversation()};
+  const clear=async()=>{
+    if(navigating)return;
+    setNavigating(true);
+    try{await saveThread(latestMessages.current);resetConversation();return true}
+    catch{setStorageError('Could not save this conversation. Your messages are still open. Retry when connected.')}
+    finally{setNavigating(false)}
+  };
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = [...(event.target.files ?? [])]; event.target.value = "";
     if (selected.length + files.length > 3) { setFileError("Attach up to three files at a time."); return; }
@@ -613,6 +620,18 @@ export default function ArchindusClient() {
     return m.id==="welcome" || offset<0?[]:[{id:threadId.current,title:"Current conversation",messageId:m.id,excerpt:m.content.slice(Math.max(0,offset-42),offset+128)}];
   }):[];
   const hits=[...localHits,...(canSync && search.key===searchKey?search.hits.filter(h=>h.id!==threadId.current || !h.messageId):[])];
+  const [historyNotice,setHistoryNotice]=useState('');
+  useEffect(()=>{
+    if(!canSync||!hydrated)return;
+    let active=true;
+    async function refreshList(){
+      try{const list=await allConversations();if(active){setThreads(list.conversations);setHistoryNotice('')}}
+      catch{if(active)setHistoryNotice('Could not refresh account history.')}
+    }
+    window.addEventListener('focus',refreshList);
+    window.addEventListener('archindus-refresh-history',refreshList);
+    return ()=>{active=false;window.removeEventListener('focus',refreshList);window.removeEventListener('archindus-refresh-history',refreshList)};
+  },[canSync,hydrated,account?.user?.id]);
   return <div inert={navigating} className="oracle-workspace-frame" data-history={sidebarState} onKeyDown={event => {
     if (event.key === "Escape" && historyOpen) {
       setHistoryOpen(false);
@@ -636,6 +655,8 @@ export default function ArchindusClient() {
         <option value="">No project</option>{projectId&&!projects.some(p=>p.id===projectId)&&<option value={projectId}>Unavailable project</option>}{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}
       </select></label>}
       {canSync&&<label className="project-choice">Show conversations<select value={scope} onChange={e=>setScope(e.target.value)}><option value="all">All conversations</option>{projectId&&<option value="project">Current project</option>}</select></label>}
+      <p role="status">{historyNotice || (temporary?'Temporary · unsaved':deviceOnly?'Stored on this device':accountState.loading?'Loading account history…':accountState.error?'Account history unavailable':canSync?'Account history · '+threads.length+' saved':account?.authenticated?'Account history is off':'Guest · stored in this browser')}</p>
+      {canSync&&<button type="button" onClick={()=>window.dispatchEvent(new Event('archindus-refresh-history'))}>Refresh account history</button>}
       <input className="oracle-chat-search" type="search" aria-label="Search conversations" placeholder="Search conversations" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>
       <nav className="oracle-conversation-scroll" aria-label="Saved and current conversations">
         {term ? <div className="oracle-history-list" aria-label="Search results">
@@ -680,7 +701,7 @@ export default function ArchindusClient() {
       <Link href="https://architectindustries.com" className="oracle-brand" aria-label="Archindus — return to Architect Industries"><span className="oracle-brand-mark" aria-hidden="true">⌁</span>ARCHINDUS</Link>
       <nav className="oracle-toolbar" aria-label="Workspace controls">
         <AccountButton account={account} onClick={()=>setSettingsOpen(true)}/>
-        <button type="button" className={'oracle-text-button'+(temporary?' active':'')} disabled={isGenerating||uploading||!hydrated} aria-pressed={temporary} onClick={()=>{clear();setTemporary(!temporary)}}>Temporary chat</button>
+        <button type="button" className={'oracle-text-button'+(temporary?' active':'')} disabled={isGenerating||uploading||!hydrated} aria-pressed={temporary} onClick={async()=>{if(await clear())setTemporary(!temporary)}}>Temporary chat</button>
         <span className="oracle-header-label">Inference workspace</span>
         {allMedia.length > 0 ? <button type="button" className="oracle-text-button" onClick={() => setGalleryOpen(!galleryOpen)} aria-pressed={galleryOpen}>Creations <span>{allMedia.length}</span></button> : null}
         <button type="button" className="oracle-icon" aria-label="New conversation" title="New conversation" disabled={isGenerating || uploading || !answers.length} onClick={clear}><Plus size={19} /></button>
@@ -766,7 +787,7 @@ export default function ArchindusClient() {
       {preparingBrowser?<p className="oracle-notice" role="status">{progressText}</p>:null}
       {research&&!deviceOnly&&!files.length&&<label className="project-choice">Review research plan<textarea value={plan} maxLength={1000} onChange={e=>setPlan(e.target.value)}/><small>Send your question to run this plan.</small></label>}
       {research&&!deviceOnly&&!files.length&&<label className="project-choice">Maximum search reservation<select value={budget} onChange={e=>setBudget(Number(e.target.value))}><option value={50000}>$0.05</option><option value={250000}>$0.25</option><option value={300000}>$0.30 including fallback</option></select></label>}
-      {research&&!deviceOnly&&!temporary&&<ResearchMonitor key={[threadId.current,account?.user?.id,projectId,selectedPersonalityId].join("|")} disabled={!hydrated||isGenerating||uploading||!!files.length||!!input.trim()||navigating} run={question=>executePrompt("/search "+question,undefined,undefined,50000)}/>}
+      {research&&!deviceOnly&&!temporary&&(canSync?<AccountResearch key={account?.user?.id}/>:<ResearchMonitor key={[threadId.current,account?.user?.id,projectId,selectedPersonalityId].join("|")} disabled={!hydrated||isGenerating||uploading||!!files.length||!!input.trim()||navigating} run={question=>executePrompt("/search "+question,undefined,undefined,50000)}/>)}
       <form className="oracle-composer" onSubmit={submit}>
         <button type="button" className="oracle-icon oracle-attach" aria-label="Attach files" title="Attach PDF, DOCX, TXT, Markdown, CSV or JSON (up to 3 files, 5 MB each)" disabled={isGenerating || uploading} onClick={() => fileInputRef.current?.click()}><Paperclip size={20} /></button>
         <input ref={fileInputRef} type="file" aria-label="Upload reference documents" accept=".pdf,.docx,.txt,.md,.csv,.json" multiple hidden onChange={event => void upload(event)} />

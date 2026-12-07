@@ -1,0 +1,37 @@
+import {hostedEnvironment} from '../../../../lib/inference/environment';
+import {liveSearchWithFallback} from '../../../../lib/inference/live-search';
+import {runDue} from '../../../../lib/research-checks';
+import type {AccountDb} from '../../../../lib/account';
+
+const issuer='https://token.actions.githubusercontent.com';
+const workflow='TheBlackTesla/Archindus/.github/workflows/archindus-research.yml@refs/heads/main';
+const decode=(part:string)=>Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function authorized(request:Request){
+ try{
+  const token=request.headers.get('Authorization')?.match(/^Bearer ([\w.-]{1,12000})$/)?.[1];
+  if(!token)return false;
+  const [header,payload,signature,...extra]=token.split('.');
+  const h=JSON.parse(new TextDecoder().decode(decode(header))),p=JSON.parse(new TextDecoder().decode(decode(payload)));
+  const now=Math.floor(Date.now()/1000);
+  if(extra.length||h.alg!=='RS256'||p.iss!==issuer||p.aud!=='archindus-research-dispatch'||p.workflow_ref!==workflow||!['schedule','workflow_dispatch','push'].includes(p.event_name)||!Number.isFinite(p.exp)||p.exp<=now||p.nbf>now+30)return false;
+  const response=await fetch(issuer+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(5000)});
+  if(!response.ok)return false;
+  const jwk=(await response.json()).keys.find((k:{kid:string})=>k.kid===h.kid);
+  if(!jwk)return false;
+  const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  return crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(signature),new TextEncoder().encode(header+'.'+payload));
+ }catch{return false}
+}
+export async function POST(request:Request){
+ if(!await authorized(request))return new Response(null,{status:403});
+ const e=hostedEnvironment();
+ if(!e.db||!e.enabled||!e.key)return new Response(null,{status:503});
+ const count=await runDue(e.db as AccountDb,async(question,owner,id)=>{
+  const scoped=new Request(request.url,{headers:{'oai-authenticated-user-id':owner}});
+  const response=await liveSearchWithFallback(scoped,question,[],{id:'research-'+id,now:Date.now(),db:e.db!,limits:e.limits,openAIKey:e.key,accountingSecret:e.routerSecret,searchBudget:50000,send:fetch});
+  const result=await response.json();
+  if(!result.receipt?.attempts?.some((a:{outcome:string})=>a.outcome==='complete'))throw Error('Unverified');
+  return result.text;
+ });
+ return Response.json({processed:count},{headers:{'Cache-Control':'no-store'}});
+}

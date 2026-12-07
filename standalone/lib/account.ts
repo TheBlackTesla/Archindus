@@ -67,13 +67,14 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
     const projects=await db.prepare('SELECT object_key FROM source_projects WHERE user_id=?').bind(user.id).all<{object_key:string}>();
     if(projects.results.length&&!options.bucket)return json({error:'Project storage unavailable. Retry deletion shortly.'},503);
     await db.batch([
-     ...['account_memories','account_conversations','account_personalities','media_jobs','account_integrations','account_routing_feedback','source_projects'].map(table=>db.prepare(`DELETE FROM ${table} WHERE user_id=? AND EXISTS(SELECT 1 FROM account_profiles WHERE user_id=? AND data_version=?)`).bind(user.id,user.id,profile.data_version)),
+     ...['account_memories','account_conversations','account_personalities','media_jobs','account_integrations','account_routing_feedback','source_projects','research_checks'].map(table=>db.prepare(`DELETE FROM ${table} WHERE user_id=? AND EXISTS(SELECT 1 FROM account_profiles WHERE user_id=? AND data_version=?)`).bind(user.id,user.id,profile.data_version)),
      db.prepare('DELETE FROM account_profiles WHERE user_id=? AND data_version=?').bind(user.id,profile.data_version),
     ]);
     if(projects.results.length)await options.bucket!.delete(projects.results.map(p=>p.object_key));
     return json({deleted:true});
    }
   }
+  if(path[0]==='research-checks'){const {researchAccount}=await import('./research-checks');return await researchAccount(request,db,user.id,profile.data_version,path)}
   if(path[0]==='projects')return await handleProjects(request,db,options.bucket,user.id,profile.data_version,path);
   if(path[0]==='feedback'&&path.length===1){const {adaptiveAccount}=await import('./inference/adaptive');return await adaptiveAccount(request,db,user.id,profile.data_version,path[0])}
   if(path[0]==='integrations'){const {handleIntegrations}=await import('./inference/integrations');return handleIntegrations(request,db,user.id,profile.data_version,path,options.credentialsKey)}
@@ -158,7 +159,7 @@ export async function handleAccount(request:Request,db:AccountDb|undefined,optio
   if(path[0]==='export'&&path.length===1&&request.method==='GET'){
    const memories=await db.prepare('SELECT id,content,created_at AS createdAt FROM account_memories WHERE user_id=?').bind(user.id).all();
    const conversations=await db.prepare('SELECT id,title,messages,updated_at AS updatedAt FROM account_conversations WHERE user_id=?').bind(user.id).all<{id:string;title:string;messages:string;updatedAt:number}>();
-   return new Response(JSON.stringify({routingFeedback:(await db.prepare('SELECT item,model,task,rating FROM account_routing_feedback WHERE user_id=?').bind(user.id).all()).results,projects:(await db.prepare('SELECT id,title,updated_at AS updatedAt FROM source_projects WHERE user_id=?').bind(user.id).all()).results.map(p=>({...p,downloadPath:'/api/account/projects/'+p.id})),product:'Archindus',exportedAt:new Date().toISOString(),user:{email:user.email},settings:settings(profile),memories:memories.results,personalities:(await db.prepare(`SELECT ${personalityColumns} FROM account_personalities WHERE user_id=?`).bind(user.id).all()).results,conversations:conversations.results.map(c=>({...c,messages:JSON.parse(c.messages)}))},null,2),{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="archindus-data.json"','Cache-Control':'no-store'}});
+   return new Response(JSON.stringify({researchChecks:(await db.prepare('SELECT schedule_id AS scheduleId,question,due,status,result FROM research_checks WHERE user_id=? ORDER BY due DESC').bind(user.id).all()).results,routingFeedback:(await db.prepare('SELECT item,model,task,rating FROM account_routing_feedback WHERE user_id=?').bind(user.id).all()).results,projects:(await db.prepare('SELECT id,title,updated_at AS updatedAt FROM source_projects WHERE user_id=?').bind(user.id).all()).results.map(p=>({...p,downloadPath:'/api/account/projects/'+p.id})),product:'Archindus',exportedAt:new Date().toISOString(),user:{email:user.email},settings:settings(profile),memories:memories.results,personalities:(await db.prepare(`SELECT ${personalityColumns} FROM account_personalities WHERE user_id=?`).bind(user.id).all()).results,conversations:conversations.results.map(c=>({...c,messages:JSON.parse(c.messages)}))},null,2),{headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="archindus-data.json"','Cache-Control':'no-store'}});
   }
   return json({error:'Not found.'},404);
  }catch(error){

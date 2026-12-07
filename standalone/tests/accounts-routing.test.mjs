@@ -5,7 +5,7 @@ import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {openSqlite} from './helpers/sqlite.mjs';
 const root=path.resolve(import.meta.dirname,'..');
-await build({stdin:{contents:["export * from './lib/account'","export * from './lib/inference/models'","export {quickReply} from './app/archindus/orchestration'","export {handleHosted} from './lib/inference/hosted'","export {DEFAULT_LIMITS} from './lib/inference/budget'"].join(';'),resolveDir:root},bundle:true,platform:'node',format:'esm',packages:'external',outfile:path.join(root,'outputs/account-tests.mjs'),logLevel:'silent'});
+await build({stdin:{contents:["export {runDue} from './lib/research-checks'","export * from './lib/account'","export * from './lib/inference/models'","export {quickReply} from './app/archindus/orchestration'","export {handleHosted} from './lib/inference/hosted'","export {DEFAULT_LIMITS} from './lib/inference/budget'"].join(';'),resolveDir:root},bundle:true,platform:'node',format:'esm',packages:'external',outfile:path.join(root,'outputs/account-tests.mjs'),logLevel:'silent'});
 const app=await import('../outputs/account-tests.mjs');
 const directory=await mkdtemp(path.join(root,'outputs/accounts-'));
 const db=openSqlite(path.join(directory,'accounts.sqlite'));
@@ -192,4 +192,22 @@ test('history accepts 101 conversations and returns every id across cursor pages
  let path='/conversations';const ids=new Set();
  while(path){const page=await(await call(owner,path)).json();for(const c of page.conversations)ids.add(c.id);path=page.next?'/conversations?'+new URLSearchParams(page.next):''}
  assert.equal(ids.size,101);
+});
+
+test('scheduled checks survive reopen, isolate owners, deduplicate retries, and cancel unclaimed work',async()=>{
+ const owner='scheduler',other='reader',id=crypto.randomUUID();
+ await call(owner);await call(other);
+ const form={id,question:'What changed in Ollama?',minutes:15,count:2};
+ for(let i=0;i<2;i++)assert.equal((await call(owner,'/research-checks','POST',form)).status,200);
+ const list=async user=>(await (await call(user,'/research-checks')).json()).checks;
+ assert.equal((await list(owner)).length,2);assert.equal((await list(other)).length,0);
+ await call(other,'/research-checks/'+id,'DELETE',{});
+ assert.ok((await list(owner)).every(c=>c.status==='pending'));
+ await db.prepare('UPDATE research_checks SET due=0 WHERE id=?').bind(id+'-0').run();
+ let calls=0;
+ const run=()=>app.runDue(db,async()=>{calls++;return 'Verified result'});
+ await Promise.all([run(),run()]);assert.equal(calls,1);
+ await call(owner,'/research-checks/'+id,'DELETE',{});
+ const checks=await list(owner);
+ assert.deepEqual(checks.map(c=>c.status).sort(),['cancelled','complete']);
 });
