@@ -7,6 +7,7 @@ const issuer='https://token.actions.githubusercontent.com';
 const workflow='TheBlackTesla/Archindus/.github/workflows/archindus-research.yml@refs/heads/main';
 const decode=(part:string)=>Uint8Array.from(atob(part.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 async function authorized(request:Request){
+ let stage='assertion-format';
  try{
   const token=(request.headers.get('X-Archindus-Workflow')??request.headers.get('Authorization'))?.match(/^Bearer ([\w.-]{1,12000})$/)?.[1];
   if(!token)return 'missing-assertion';
@@ -14,13 +15,17 @@ async function authorized(request:Request){
   const h=JSON.parse(new TextDecoder().decode(decode(header))),p=JSON.parse(new TextDecoder().decode(decode(payload)));
   const now=Math.floor(Date.now()/1000);
   if(extra.length||h.alg!=='RS256'||p.iss!==issuer||p.aud!=='archindus-research-dispatch'||p.workflow_ref!==workflow||!['schedule','workflow_dispatch','push'].includes(p.event_name)||!Number.isFinite(p.exp)||p.exp<=now||p.nbf>now+30)return 'invalid-claims';
-  const response=await fetch(issuer+'/.well-known/jwks',{redirect:'error',signal:AbortSignal.timeout(5000)});
+  stage='key-fetch';
+  const response=await fetch(issuer+'/.well-known/jwks',{redirect:'manual',signal:AbortSignal.timeout(5000)});
   if(!response.ok)return 'key-service';
+  stage='key-response';
   const jwk=(await response.json()).keys.find((k:{kid:string})=>k.kid===h.kid);
   if(!jwk)return 'unknown-key';
+  stage='key-import';
   const key=await crypto.subtle.importKey('jwk',jwk,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  stage='signature-format';
   return await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(signature),new TextEncoder().encode(header+'.'+payload))?'verified':'invalid-signature';
- }catch{return 'verification-error'}
+ }catch{return stage}
 }
 export async function POST(request:Request){
  const verification=await authorized(request);
