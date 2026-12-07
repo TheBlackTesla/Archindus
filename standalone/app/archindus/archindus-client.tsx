@@ -6,6 +6,7 @@ import {needsLiveSearch} from "./freshness";
 import {ResponseFeedback} from "./response-feedback";
 import {runModelLabel} from './run-record';
 import { requestId } from "./request-id";
+import { isModelInventoryQuestion, modelInventoryAnswer } from "./model-inventory";
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ChangeEvent } from "react";
@@ -393,6 +394,22 @@ export default function ArchindusClient() {
         else if(account?.authenticated&&account.settings.memoryEnabled){await accountRequest('/memories','POST',{content:remember[1].slice(0,800)});await accountState.refresh();answer='Saved to your Archindus memory. You can edit or delete it in Settings → Personalization.';}
         patch(id,{content:answer,status:'complete',model:'Archindus memory',agentId:'architect'});setProgressText('Ready when you are');return;
       }
+      if(isModelInventoryQuestion(objective)&&!attached.length&&!compareAgent){
+        let inventory:PublicModel[]|null=null;
+        if(!deviceOnly){
+          try {
+            const response=await fetch('/api/archindus/providers',{cache:'no-store',signal:AbortSignal.any([abort.signal,AbortSignal.timeout(6000)])});
+            if(response.ok){
+              const data=await response.json();
+              if(Array.isArray(data.models)){inventory=data.models;setProviderModels(data.models);}
+            }
+          } catch { abort.signal.throwIfAborted(); }
+        }
+        abort.signal.throwIfAborted();
+        const answer=modelInventoryAnswer({providers:inventory,saved:models,native,imageSaved:imageFiles,deviceOnly,deviceChecked:catalog==="checked"});
+        patch(id,{content:answer,status:'complete',completedAt:Date.now(),model:'Archindus',agentId:'architect',run:record('Built-in reply'),routeReason:'Answered directly from the model registry and detected device models.'});
+        setProgressText('Ready when you are');setProgress(100);voice.speak(answer);return;
+      }
       runtime.current ??= new BrowserRuntime(report);
       runtime.current.preference = preference;
       runtime.current.cachedOnly = true;
@@ -568,7 +585,7 @@ export default function ArchindusClient() {
   const brainNodes = livingEntities(account?.personalities ?? [], {
     hosted: hostedAvailable, deviceOnly,
     openAIConfigured: providerModels.find(m => m.provider === 'openai')?.configured,
-    extraModels: providerModels.filter(m => m.provider !== 'openai'),
+    extraModels: providerModels.filter(m => m.provider !== 'openai' && m.provider !== 'private'),
     privateOnline: qwenOnline, native,
     localModels: usable.map(m => ({ id: m.id, label: m.label })),
   }, activeMessage?.model, activeMessage?.receipt?.attempts.map(attempt => attempt.model));

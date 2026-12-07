@@ -19,7 +19,7 @@ import { MODEL_CATALOG, selectTextModel, textCost, textUsageCost, type ModelPoli
 // change resolution/quality, invoke tools, or increase the output allowance.
 export const TEXT_MODEL = "gpt-6-luna";
 export const IMAGE_MODEL = "gpt-image-2.6-flare";
-const FALLBACK_IMAGE_MODEL = "gpt-image-1-mini";
+export const FALLBACK_IMAGE_MODEL = "gpt-image-1-mini";
 const utf8 = (text: string) => new TextEncoder().encode(text).length;
 type Message = { role: string; content: string };
 export const textReservation = (messages: Message[], output: number, model:TextModel=MODEL_CATALOG[0]) => textCost(messages.reduce((sum,m)=>sum+utf8(m.content)+32,256),output,model);
