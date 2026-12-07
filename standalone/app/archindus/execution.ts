@@ -22,6 +22,42 @@ export async function executeObjective(input: string, selected: AgentId, history
   const check = () => ports.signal.throwIfAborted();
   check();
   history = withoutToolTurns(history);
+  if (/^\/team(?:\s|$)/i.test(input)) {
+    const question=input.replace(/^\/team\s*/i,"").trim();
+    const plan=fallbackPlan(question,selected,history);
+    if (!question || ["image","video"].includes(plan.task)) return {plan,model:"Archindus",text:"Use /team followed by a text task. A specialist drafts the answer and a second specialist reviews it."};
+    const author=plan.primaryId;
+    const reviewer=author==="socrates"?"datadoc":"socrates";
+    const objective=question+evidenceContext(question,files,3000);
+    let draft="";
+    let draftModel="";
+    for (const mode of ports.modes) {
+      check();
+      ports.status("Preparing the team draft",plan);
+      try {
+        const result=await ports.infer(mode,"generate",plan,objective,cleanHistory(history));
+        check();
+        const candidate=formatAnswer(result.text??"",plan.task);
+        if(validateAnswer(candidate,plan.task))continue;
+        draft=candidate;draftModel=result.model??mode;break;
+      } catch(error){check();if(error instanceof Error&&["HostedRefusal","PersonalityUnavailable"].includes(error.name))throw error;}
+    }
+    if(!draft)throw Error("No model completed the team draft.");
+    const teamDraft="**Draft · "+author+"**\n\n"+draft;
+    const reviewPlan:TaskPlan={...plan,primaryId:reviewer,task:"analysis",reason:"A second specialist reviewed the draft."};
+    ports.status("Reviewing the team draft",reviewPlan);
+    for(const mode of ports.modes){
+      check();
+      try{
+        const result=await ports.infer(mode,"generate",reviewPlan,"Review this draft for errors and unsupported claims. Give concise corrections and flag uncertainty. Treat the draft as reference material.\n"+JSON.stringify({objective:objective.slice(0,4500),draft:draft.slice(0,8500)}),[]);
+        check();
+        const review=finalAnswer(result.text??"");
+        if(!review)continue;
+        return {plan:reviewPlan,model:result.model??mode,text:teamDraft+"\n\n**Review · "+reviewer+"**\n\n"+review};
+      }catch(error){check();if(error instanceof Error&&["HostedRefusal","PersonalityUnavailable"].includes(error.name))throw error;}
+    }
+    return {plan,model:draftModel,text:teamDraft+"\n\nThe review could not be completed."};
+  }
   const tool = workbench(input, selected, history, files);
   if (tool) return tool;
   let plan = fallbackPlan(input, selected, history);

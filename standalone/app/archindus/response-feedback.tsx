@@ -14,5 +14,5 @@ export function ResponseFeedback({conversationId,messageId,save}:{conversationId
 }
 export function FeedbackSettings(){
  const [notice,setNotice]=useState('');
- return <section><h3>Adaptive routing</h3><p>Your response ratings and preferred model influence your own routing alongside task suitability, cost, Arena evidence and Hugging Face availability. Free models retain priority. Temporary chats exclude your saved ratings.</p><button type="button" onClick={()=>{void accountRequest('/feedback','DELETE',{}).then(()=>setNotice('Ratings and model preference cleared.')).catch(()=>setNotice('Could not clear feedback. Please retry.'))}}>Clear ratings and model preference</button><p role="status">{notice}</p></section>;
+ return <section><h3>Adaptive routing</h3><p>Your response ratings and preferred model influence your own routing alongside task suitability, cost, Arena evidence and model availability. Free models retain priority. Temporary chats exclude your saved ratings.</p><button type="button" onClick={()=>{void accountRequest('/feedback','DELETE',{}).then(()=>setNotice('Ratings and model preference cleared.')).catch(()=>setNotice('Could not clear feedback. Please retry.'))}}>Clear ratings and model preference</button><p role="status">{notice}</p></section>;
 }

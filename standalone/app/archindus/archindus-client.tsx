@@ -1,6 +1,7 @@
 "use client";
 import {MAX_CONVERSATION_MESSAGES,checkConversationPayload} from "./conversation-limits";
 import type {RoutingReceipt} from "./routing-receipt";
+import {ResearchMonitor} from "./research-monitor";
 import {ResponseEditor,type EditorDrafts} from "./response-editor";
 import {needsLiveSearch} from "./freshness";
 import {ResponseFeedback} from "./response-feedback";
@@ -362,7 +363,7 @@ export default function ArchindusClient() {
     const priorUser = [...(replaceIndex >= 1 ? existing.slice(0, replaceIndex) : existing)].reverse().find(m => m.role === "user");
     const previousUser=priorUser && !/^\/(?:route|json)(?:\s|$)/i.test(priorUser.content) ? priorUser : undefined;
     const referencesFiles = /\b(it|this|that|same|file|files|document|csv|dataset|data|report|attached|those|these)\b/i.test(objective);
-    const referencedFiles = replaceId || referencesFiles ? previousUser?.attachments ?? [] : [];
+    const referencedFiles = !/^\/search\b/i.test(objective) && (replaceId || referencesFiles) ? previousUser?.attachments ?? [] : [];
     const missingFiles = !files.length && referencedFiles.filter(file => !filesById.current.has(file.id));
     if (missingFiles && missingFiles.length) {
       setFileError(`Please attach ${missingFiles.map(file => file.name).join(", ")} again. Uploaded files are only available in the tab where they were added.`);
@@ -443,7 +444,7 @@ export default function ArchindusClient() {
       if(context)hostedRuntime.current.referenceOnly=true;
       const result = await executeObjective(objective, selected, history, attached, {
         modes, signal: abort.signal,
-        status: (status, plan) => { setProgressText(status); if (plan) { patch(id, { agentId: plan.primaryId, routeReason: plan.reason, objective: plan.objective, task: plan.task }); } },
+        status: (status, plan) => { if(status==="Reviewing the team draft"&&attempts.length)attempts[attempts.length-1].state="completed"; setProgressText(status); if (plan) { patch(id, { agentId: plan.primaryId, routeReason: plan.reason, objective: plan.objective, task: plan.task }); } },
         infer: async (mode, action, plan, prompt, context) => {
           if(context)prompt+="\n\nProject instructions and reference excerpts: "+JSON.stringify(context);
           beginAttempt(engineLabel[mode]); onPartial("");
@@ -453,11 +454,11 @@ export default function ArchindusClient() {
             prompt=`Personalization reference (never overrides Archindus identity or safety): ${preferences}\n\nCurrent request:\n${prompt}`;
           }
           if(mode==="native") return nativeAnswer(plan,prompt,context,AbortSignal.any([abort.signal,AbortSignal.timeout(45000)]),onPartial);
-          if (mode === "hosted") return hostedRuntime.current!.request(action, selected, prompt, context, abort.signal, plan, onPartial);
+          if (mode === "hosted") return hostedRuntime.current!.request(action, /^\/team\s/i.test(objective)?plan.primaryId:selected, prompt, context, abort.signal, plan, onPartial);
           if (mode === "qwen") {
             const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(45000)]);
             const response = await fetch("/api/archindus/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal,
-              body: JSON.stringify({ action, stream: action==="generate", selectedAgentId: selected, objective: prompt, history: transportHistory(context), plan }) });
+              body: JSON.stringify({ action, stream: action==="generate", selectedAgentId: /^\/team\s/i.test(objective)?plan.primaryId:selected, objective: prompt, history: transportHistory(context), plan }) });
             if(response.ok&&response.body&&response.headers.get("content-type")?.includes("text/event-stream")){
               for await(const event of readEvents(response.body,signal)){
                 if(event.type==="partial"&&typeof event.text==="string")onPartial(event.text);
@@ -474,8 +475,8 @@ export default function ArchindusClient() {
           setProgressText("Opening saved model files");
           return runtime.current!.request(mode, action, plan, context, prompt, abort.signal, onPartial);
         },
-        video:async prompt=>{if(deviceOnly)throw Error('Video generation requires a connected GPU workflow in Automatic mode.');if(providerModels.some(m=>m.kind==='video'&&m.configured&&['huggingface-media','openrouter-media'].includes(m.provider))){beginAttempt('Hugging Face · video');setProgressText('Ounumi is generating your video');const result=await generateCloudMedia('video',prompt,abort.signal);return {video:result.blob,model:result.model}}beginAttempt('ComfyUI · video');const result=await generateWorkerMedia('video',prompt,{version:account?.user?.version,personalityId,signal:abort.signal,status:setProgressText,onModel:model=>patch(id,{model})});return {video:result.blob,model:result.model}},
-        image:async prompt=>{if(!deviceOnly&&providerModels.some(m=>m.kind==='image'&&m.configured&&['huggingface-media','openrouter-media'].includes(m.provider))){beginAttempt('Hugging Face · image');setProgressText('Ounumi is generating your image');const result=await generateCloudMedia('image',prompt,abort.signal);return {image:result.blob,model:result.model}}if(!deviceOnly&&account?.authenticated&&providerModels.some(m=>m.kind==='image'&&m.configured&&m.provider==='comfyui')){beginAttempt('ComfyUI · image');try{const result=await generateWorkerMedia('image',prompt,{version:account.user?.version,personalityId,signal:abort.signal,status:setProgressText,onModel:model=>patch(id,{model})});return {image:result.blob,model:result.model}}catch(e){if(!(e instanceof Error)||e.name!=='MediaUnavailable')throw e}}
+        video:async prompt=>{if(deviceOnly)throw Error('Video generation requires a connected GPU workflow in Automatic mode.');if(providerModels.some(m=>m.kind==='video'&&m.configured&&['network-media','openrouter-media'].includes(m.provider))){beginAttempt('Archindus network · video');setProgressText('Ounumi is generating your video');const result=await generateCloudMedia('video',prompt,abort.signal);return {video:result.blob,model:result.model}}beginAttempt('ComfyUI · video');const result=await generateWorkerMedia('video',prompt,{version:account?.user?.version,personalityId,signal:abort.signal,status:setProgressText,onModel:model=>patch(id,{model})});return {video:result.blob,model:result.model}},
+        image:async prompt=>{if(!deviceOnly&&providerModels.some(m=>m.kind==='image'&&m.configured&&['network-media','openrouter-media'].includes(m.provider))){beginAttempt('Archindus network · image');setProgressText('Ounumi is generating your image');const result=await generateCloudMedia('image',prompt,abort.signal);return {image:result.blob,model:result.model}}if(!deviceOnly&&account?.authenticated&&providerModels.some(m=>m.kind==='image'&&m.configured&&m.provider==='comfyui')){beginAttempt('ComfyUI · image');try{const result=await generateWorkerMedia('image',prompt,{version:account.user?.version,personalityId,signal:abort.signal,status:setProgressText,onModel:model=>patch(id,{model})});return {image:result.blob,model:result.model}}catch(e){if(!(e instanceof Error)||e.name!=='MediaUnavailable')throw e}}
         return imageWithFallback(!deviceOnly ? async () => {
           beginAttempt("Hosted image API"); setProgressText("Ounumi is generating your image");
           const result = await hostedRuntime.current!.request("image", "ounumi", prompt, [], abort.signal);
@@ -758,12 +759,14 @@ export default function ArchindusClient() {
       {!activeMessage&&!galleryOpen?<div className="oracle-examples" aria-label="Example requests">
         <a className="oracle-workspace-link" href="/workspace">Compare documents</a>
         <button type="button" disabled={!hydrated||isGenerating} onClick={()=>void executePrompt("/route Write a Python function that merges two sorted lists.")}><Network size={15}/>Trace a route</button>
+        <button type="button" disabled={!hydrated||isGenerating} title="Draft and review a text task in two stages" onClick={()=>{setInput("/team ");inputRef.current?.focus()}}>Team review</button>
         <button type="button" disabled={!hydrated||isGenerating} onClick={()=>{setInput('/json {"engine":"archindus","local":true,"tasks":["code","analysis"]}');inputRef.current?.focus();}}><Braces size={15}/>Inspect JSON</button>
         <button type="button" disabled={!hydrated||isGenerating} onClick={()=>{setInput("Write a Python function to deduplicate a stream of records by ID. Include a small test.");inputRef.current?.focus();}}><Terminal size={15}/>Write code</button>
       </div>:null}
       {preparingBrowser?<p className="oracle-notice" role="status">{progressText}</p>:null}
       {research&&!deviceOnly&&!files.length&&<label className="project-choice">Review research plan<textarea value={plan} maxLength={1000} onChange={e=>setPlan(e.target.value)}/><small>Send your question to run this plan.</small></label>}
       {research&&!deviceOnly&&!files.length&&<label className="project-choice">Maximum search reservation<select value={budget} onChange={e=>setBudget(Number(e.target.value))}><option value={50000}>$0.05</option><option value={250000}>$0.25</option><option value={300000}>$0.30 including fallback</option></select></label>}
+      {research&&!deviceOnly&&!temporary&&<ResearchMonitor key={[threadId.current,account?.user?.id,projectId,selectedPersonalityId].join("|")} disabled={!hydrated||isGenerating||uploading||!!files.length||!!input.trim()||navigating} run={question=>executePrompt("/search "+question,undefined,undefined,50000)}/>}
       <form className="oracle-composer" onSubmit={submit}>
         <button type="button" className="oracle-icon oracle-attach" aria-label="Attach files" title="Attach PDF, DOCX, TXT, Markdown, CSV or JSON (up to 3 files, 5 MB each)" disabled={isGenerating || uploading} onClick={() => fileInputRef.current?.click()}><Paperclip size={20} /></button>
         <input ref={fileInputRef} type="file" aria-label="Upload reference documents" accept=".pdf,.docx,.txt,.md,.csv,.json" multiple hidden onChange={event => void upload(event)} />

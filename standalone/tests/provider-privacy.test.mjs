@@ -14,9 +14,9 @@ test('provider inventory and run labels never expose private repository namespac
  const result=app.publicModelInventory([model,{...model,id:'second',modelId:'ExampleOwner/other'}]);
  assert.equal(result.length,2);assert.notEqual(result[0].id,result[1].id);
  assert.doesNotMatch(JSON.stringify(result),/ExampleOwner|secret/);
- assert.equal(app.modelLabel({id:model.modelId,name:model.name},model.providerName),'Private model · Hugging Face');
- assert.equal(app.modelLabel({id:'Qwen/Qwen3-4B',name:'Qwen3 4B'},'Hugging Face'),'Qwen3 4B (Qwen/Qwen3-4B) · Hugging Face');
- assert.equal(app.publicModelLabel('ExampleOwner model (ExampleOwner/secret) · Hugging Face'),'Private model · Hugging Face');
+ assert.equal(app.modelLabel({id:model.modelId,name:model.name},model.providerName),'Private model · Archindus network');
+ assert.equal(app.modelLabel({id:'Qwen/Qwen3-4B',name:'Qwen3 4B'},'Hugging Face'),'Qwen3 4B (Qwen/Qwen3-4B) · Archindus network');
+ assert.equal(app.publicModelLabel('ExampleOwner model (ExampleOwner/secret) · Hugging Face'),'Private model · Archindus network');
 });
 test('grounded sources omit private profile, retain public source and reject profile-only result',()=>{
  const data={candidates:[{finishReason:'STOP',content:{parts:[{text:'A public model exists.'}]},groundingMetadata:{webSearchQueries:['model'],groundingChunks:[{web:{uri:'https://huggingface.co/ExampleOwner',title:'ExampleOwner'}},{web:{uri:'https://huggingface.co/Qwen/Qwen3-4B',title:'Qwen model'}}],groundingSupports:[{segment:{text:'A public model exists.'},groundingChunkIndices:[0,1]}]}}]};

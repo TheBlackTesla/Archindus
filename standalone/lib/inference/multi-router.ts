@@ -48,7 +48,7 @@ export async function routedCompletion(c:MultiContext){
     if(/content_policy|moderation|safety|refusal/i.test(String(code??'')+' '+String(error?.error?.message??''))){attempt.outcome='refused';return reply('Please revise your request.',422,'content_refused');}
     if([400,401,402,403,404,422].includes(response.status))actual=0;
     await recordFreeProviderLimit(c.db,provider.id,model.id,response,c.now());
-    attempt.outcome=await recordFailure(c.db,provider.id,model.id,response.status,response.headers.get('Retry-After'),c.now(),response.headers);last=provider.name+' is unavailable; another configured engine will be tried.';continue;
+    attempt.outcome=await recordFailure(c.db,provider.id,model.id,response.status,response.headers.get('Retry-After'),c.now(),response.headers);last=(provider.id==="huggingface"?"Archindus network":provider.name)+' is unavailable; another configured engine will be tried.';continue;
    }
    let name=modelLabel(model,provider.name);
    if(c.stream&&response.headers.get('content-type')?.includes('text/event-stream')){streamOwns=true;return streamedCompletion(response,{signal,cancel:()=>upstream.abort(),task:c.plan.task,model:name,identity:{model,provider:provider.name},rates:model,receipt:()=>receipt(),onOutcome:async(outcome,charged,label)=>{if(label)attempt.model=label;attempt.outcome=outcome;attempt.elapsedMs=Math.max(0,c.now()-started);attempt.chargedMicrodollars=charged;if(outcome!=='refused')await recordModelOutcome(c.db,provider.id,model.id,c.plan.task,outcome==='complete',attempt.elapsedMs,charged,c.now()).catch(()=>{});if(outcome==='invalid_output')await pauseModel(c.db,provider.id,model.id,c.now())},settle:actual=>settle(c.db,id,actual)})}
@@ -60,7 +60,7 @@ export async function routedCompletion(c:MultiContext){
    const text=formatAnswer(choice.message.content,c.plan.task);if(validateAnswer(text,c.plan.task)){attempt.outcome='invalid_output';await pauseModel(c.db,provider.id,model.id,c.now());last='A model returned an incomplete answer.';continue}
    attempt.outcome='complete';attempt.elapsedMs=Math.max(0,c.now()-started);attempt.chargedMicrodollars=actual;
    return Response.json({text,model:name,receipt:receipt()},{headers:{'Cache-Control':'no-store'}});
-  }catch{c.request.signal.throwIfAborted();last=provider.name+' could not complete the request.';await pauseModel(c.db,provider.id,model.id,c.now()).catch(()=>{})}
+  }catch{c.request.signal.throwIfAborted();last=(provider.id==="huggingface"?"Archindus network":provider.name)+' could not complete the request.';await pauseModel(c.db,provider.id,model.id,c.now()).catch(()=>{})}
   finally{if(!streamOwns){attempt.elapsedMs=Math.max(0,c.now()-started);attempt.chargedMicrodollars=actual;if(attempt.outcome!=='refused')await recordModelOutcome(c.db,provider.id,model.id,c.plan.task,attempt.outcome==='complete',attempt.elapsedMs,actual,c.now()).catch(()=>{});}if(!streamOwns)await settle(c.db,id,actual).catch(()=>{})}
  }
  if(last.includes('spending limit')){

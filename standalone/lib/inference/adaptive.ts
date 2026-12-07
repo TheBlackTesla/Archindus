@@ -31,7 +31,7 @@ async function refresh(send:typeof fetch,now:number){
  await pending;
 }
 export function personalScore(votes:Vote[],id:string,task:string){
- const base=id.split(':')[0],match=(v:Vote)=>v.model.includes('('+id+')')||v.model.includes('('+base+')');
+ const base=id.split(':')[0],match=(v:Vote)=>v.model.includes('('+id+')')||v.model.includes('('+base+')')||v.model.split(' · ')[0]===id||v.model.split(' · ')[0]===base;
  const ratings=votes.filter(v=>v.item!=='preferred'&&v.task===task&&match(v));
  return ratings.reduce((n,v)=>n+v.rating,0)/(ratings.length+10)*.15+(votes.some(v=>v.item==='preferred'&&match(v))?.2:0);
 }

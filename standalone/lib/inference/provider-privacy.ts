@@ -42,7 +42,7 @@ export function hideProviderProfiles(text: string): string {
 export function privateModelIdentity(id: string, provider: string): boolean {
   if (/(?:huggingface\.co|hf\.space)/i.test(id) && privateHuggingFaceURL(id)) return true;
   const owner = id.split("/")[0];
-  return /hugging face|huggingface|private server|ollama|vllm|comfyui/i.test(provider)
+  return /hugging face|huggingface|archindus network|private server|ollama|vllm|comfyui/i.test(provider)
     && id.includes("/") && !publicPublishers.has(owner.toLowerCase());
 }
 
@@ -55,6 +55,10 @@ export function safeModelName(model: {id:string;name:string}, provider: string, 
 
 export function publicModelInventory(models: PublicModel[]): PublicModel[] {
   return models.map((model,index) => {
+    if (model.provider.startsWith("huggingface")) {
+      const safe = safeModelName({id:model.modelId,name:model.name},model.providerName);
+      return {...model,id:"network-model-"+index,provider:model.kind==="chat"?"network-text":"network-media",providerName:"Archindus network",modelId:safe.id,name:safe.name,state:model.configured?"Configured · checked on request":"Setup required",license:undefined,architecture:undefined};
+    }
     const safe = safeModelName({id:model.modelId,name:model.name},model.providerName);
     if (safe.id === "private-model") {
       return {...model,id:model.provider+"/private-model-"+index,modelId:safe.id,name:safe.name,license:undefined,architecture:undefined};
@@ -64,6 +68,7 @@ export function publicModelInventory(models: PublicModel[]): PublicModel[] {
 }
 
 export function publicModelLabel(label: string): string {
+  label = label.replace(/ · Hugging Face(?: \/ fal\.ai)?$/i, " · Archindus network");
   const provider = label.split(" · ").at(-1) ?? "";
   const model = label.split(" · ")[0];
   const id = model.match(/\(([^()]+)\)$/)?.[1] ?? model;

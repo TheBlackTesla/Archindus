@@ -19,14 +19,14 @@ export async function handleCloudMedia(request:Request,deps:Deps){
  const freeKey=deps.values.OPENROUTER_API_KEY;
  const useFreeImage=typeof freeKey==='string'&&!!freeKey&&Date.now()<Date.parse('2026-11-28T00:00:00Z');
  const key=deps.values.HF_TOKEN;
- if((!useFreeImage&&(typeof key!=='string'||!key))||deps.values.ARCHINDUS_HOSTED_ENABLED!=='true'||!deps.db)return json({error:'Hugging Face media is not configured.',code:'media_unconfigured'},503);
+ if((!useFreeImage&&(typeof key!=='string'||!key))||deps.values.ARCHINDUS_HOSTED_ENABLED!=='true'||!deps.db)return json({error:'Network media is unavailable.',code:'media_unconfigured'},503);
  let input;
  try{input=z.object({kind:z.enum(['image','video']),prompt:z.string().trim().min(1).max(2400)}).strict().parse(await boundedAccountJson(request,12000))}catch{return json({error:'Use a description under 2,400 characters.'},400)}
  const {kind,prompt}=input,id=crypto.randomUUID(),db=deps.db;
  const free=kind==='image'&&useFreeImage;
- if(!free&&(typeof key!=='string'||!key))return json({error:'Hugging Face video credentials are required.'},503);
+ if(!free&&(typeof key!=='string'||!key))return json({error:'Video generation is unavailable.'},503);
  const ledgerKey=free?freeKey as string:key as string;
- let outputModel=models[kind]+' · Hugging Face / fal.ai';
+ let outputModel=models[kind]+' · Archindus network';
  // Fixed 512px PNG / provider-standard short video. Conservative reservations
  // retain the full amount when provider usage cannot be established.
  const amount=free?0:kind==='image'?10000:250000;
@@ -65,7 +65,7 @@ export async function handleCloudMedia(request:Request,deps:Deps){
  }catch(error){
   if(request.signal.aborted)return json({error:'Generation stopped. The provider may finish work already submitted.'},499);
   const status=Number((error as {httpResponse?:{status?:number}})?.httpResponse?.status);
-  if([401,402,403].includes(status))return json({error:'Hugging Face media requires inference permission, model access and available credits.'},503);
-  return json({error:free?'The free image provider returned an invalid or incomplete image. Please retry.':'The media provider could not complete this generation. Check Hugging Face credits and model access.'},503);
+  if([401,402,403].includes(status))return json({error:'Media generation is unavailable within current access or usage limits.'},503);
+  return json({error:free?'The free image provider returned an invalid or incomplete image. Please retry.':'The media provider could not complete this generation. Try again later.'},503);
  }finally{await settle(db,id).catch(()=>{})}
 }
